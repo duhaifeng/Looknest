@@ -439,7 +439,7 @@ impl Key {
             Key::ThemeDark => "深色",
             Key::DefaultBrowser => "设为默认文件浏览器",
             Key::DefaultBrowserHint => {
-                "开启后，其他应用选择「打开所在文件夹」时会用 Looknest 打开。"
+                "开启后，其他应用打开所在文件夹，以及在终端用 open 打开文件夹，都会交给 Looknest。"
             }
             Key::DefaultBrowserRestartHint => {
                 "已经打开的应用需要重新启动后，才会改用 Looknest。"
@@ -520,7 +520,7 @@ impl Key {
             Key::ThemeDark => "Dark",
             Key::DefaultBrowser => "Use as Default File Browser",
             Key::DefaultBrowserHint => {
-                "When another app opens a containing folder, Looknest will open it."
+                "Other apps and the terminal open command will open folders in Looknest."
             }
             Key::DefaultBrowserRestartHint => {
                 "Restart already-open apps before they use Looknest."

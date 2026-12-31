@@ -84,7 +84,12 @@ pub fn terminal_directory(path: &Path) -> Result<PathBuf, FsError> {
 }
 
 fn run_open(path: &Path, args: &[&str]) -> Result<(), FsError> {
-    let status = Command::new(args[0])
+    let program = if cfg!(target_os = "macos") && args[0] == "open" {
+        "/usr/bin/open"
+    } else {
+        args[0]
+    };
+    let status = Command::new(program)
         .args(&args[1..])
         .status()
         .map_err(|source| FsError::Open {

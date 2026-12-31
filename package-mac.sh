@@ -113,13 +113,11 @@ cat > "$app/Contents/Info.plist" <<EOF
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
-      <string>None</string>
+      <string>Alternate</string>
       <key>LSItemContentTypes</key>
       <array>
-        <string>public.item</string>
         <string>public.folder</string>
         <string>public.directory</string>
-        <string>public.content</string>
       </array>
     </dict>
   </array>
