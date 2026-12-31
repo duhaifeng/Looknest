@@ -1,0 +1,13 @@
+[package]
+name = "looknest-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Looknest navigation, selection, sorting, and tab reuse"
+
+[dependencies]
+looknest-fs = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

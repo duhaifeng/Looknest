@@ -1,0 +1,13 @@
+[package]
+name = "looknest-fs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Looknest filesystem listing, watching, and system open helpers"
+
+[dependencies]
+thiserror = { workspace = true }
+notify = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

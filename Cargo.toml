@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/looknest-core",
+    "crates/looknest-fs",
+    "crates/looknest-app",
+]
+default-members = ["crates/looknest-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+looknest-core = { path = "crates/looknest-core" }
+looknest-fs = { path = "crates/looknest-fs" }
+thiserror = "2"
+tempfile = "3"
+notify = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+eframe = { version = "0.31", default-features = true, features = ["default_fonts", "glow"] }
+egui = "0.31"

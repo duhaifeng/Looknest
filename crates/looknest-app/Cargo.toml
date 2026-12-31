@@ -1,0 +1,40 @@
+[package]
+name = "looknest-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Looknest desktop file browser"
+default-run = "looknest"
+
+[[bin]]
+name = "looknest"
+path = "src/main.rs"
+
+[dependencies]
+looknest-core = { workspace = true }
+looknest-fs = { workspace = true }
+chrono = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.15", default-features = false }
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", default-features = false, features = [
+    "std",
+    "NSBitmapImageRep",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.2.2", default-features = false, features = [
+    "std",
+    "NSGeometry",
+    "NSString",
+] }
