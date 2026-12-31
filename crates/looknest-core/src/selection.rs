@@ -15,7 +15,14 @@ impl Selection {
         self.focus = None;
     }
 
-    pub fn click(&mut self, index: usize, path: &Path, command: bool, shift: bool, visible: &[PathBuf]) {
+    pub fn click(
+        &mut self,
+        index: usize,
+        path: &Path,
+        command: bool,
+        shift: bool,
+        visible: &[PathBuf],
+    ) {
         if shift {
             let anchor = self.anchor.unwrap_or(index);
             self.select_range(anchor, index, visible);
@@ -47,8 +54,21 @@ impl Selection {
         self.focus = visible.len().checked_sub(1);
     }
 
+    /// 只选中这些路径里当前可见的项，焦点落在最后一项。
+    pub fn select_only(&mut self, paths: &[PathBuf], visible: &[PathBuf]) {
+        self.clear();
+        for path in paths {
+            if let Some(index) = visible.iter().position(|item| item == path) {
+                self.selected.insert(path.clone());
+                self.anchor = Some(index);
+                self.focus = Some(index);
+            }
+        }
+    }
+
     pub fn retain_existing(&mut self, visible: &[PathBuf]) {
-        self.selected.retain(|path| visible.iter().any(|item| item == path));
+        self.selected
+            .retain(|path| visible.iter().any(|item| item == path));
         if let Some(index) = self.focus {
             if index >= visible.len() {
                 self.focus = visible.len().checked_sub(1);
@@ -102,7 +122,11 @@ impl Selection {
             self.clear();
             return;
         }
-        let (from, to) = if start <= end { (start, end) } else { (end, start) };
+        let (from, to) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
         let to = to.min(visible.len() - 1);
         let from = from.min(to);
         self.selected.clear();
@@ -155,11 +179,7 @@ mod tests {
         selection.click(3, &visible[3], false, true, &visible);
         assert_eq!(
             selection.selected_paths(),
-            vec![
-                PathBuf::from("b"),
-                PathBuf::from("c"),
-                PathBuf::from("d")
-            ]
+            vec![PathBuf::from("b"), PathBuf::from("c"), PathBuf::from("d")]
         );
     }
 }

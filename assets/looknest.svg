@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Looknest</title>
+  <defs>
+    <linearGradient id="sky" x2=".3" y2="1">
+      <stop stop-color="#65dcff"/>
+      <stop offset=".51" stop-color="#168aff"/>
+      <stop offset="1" stop-color="#0845d8"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#b6f8ff" stop-opacity=".65"/>
+      <stop offset=".5" stop-color="#99dcff" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#071b91" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#a9f2ff"/>
+      <stop offset=".44" stop-color="#3aa4ff"/>
+      <stop offset="1" stop-color="#1465e8"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#82caff"/>
+    </linearGradient>
+    <linearGradient id="cover" x1=".25" x2=".65" y2="1">
+      <stop stop-color="#fbffff"/>
+      <stop offset=".5" stop-color="#ddf7ff"/>
+      <stop offset="1" stop-color="#8dd9ff"/>
+    </linearGradient>
+    <linearGradient id="shine" x2=".3" y2="1">
+      <stop stop-color="white" stop-opacity=".95"/>
+      <stop offset="1" stop-color="white" stop-opacity=".25"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-40%" width="160%" height="190%">
+      <feGaussianBlur stdDeviation="13"/>
+    </filter>
+    <path id="tile" d="M256 2C369 2 424 2 467 45S510 143 510 256 510 424 467 467 369 510 256 510 88 510 45 467 2 369 2 256 2 88 45 45 143 2 256 2Z"/>
+    <path id="folder" d="M72 355V143Q72 98 117 98H181C213 98 218 131 251 131H395Q440 131 440 176V355Z"/>
+    <path id="front" d="M62 231Q60 198 94 198H213C247 198 254 170 288 170H418Q452 170 450 204L435 357Q431 404 385 404H127Q81 404 77 357Z"/>
+    <path id="smile" d="M181 311C214 355 298 355 331 311"/>
+  </defs>
+  <g xmlns:xlink="http://www.w3.org/1999/xlink">
+    <use xlink:href="#tile" fill="url(#sky)" stroke="url(#rim)" stroke-width="4"/>
+    <g fill="#05218f" filter="url(#shadow)" opacity=".58" transform="translate(0 15)">
+      <use xlink:href="#folder"/>
+      <use xlink:href="#front"/>
+    </g>
+    <use xlink:href="#folder" fill="url(#back)" stroke="url(#shine)" stroke-width="4"/>
+    <rect x="94" y="148" width="324" height="131" rx="20" fill="#1369df" opacity=".5"/>
+    <rect x="94" y="151" width="324" height="131" rx="20" fill="url(#paper)"/>
+    <use xlink:href="#front" fill="#0863ce" opacity=".45" filter="url(#shadow)"/>
+    <use xlink:href="#front" fill="url(#cover)" stroke="url(#shine)" stroke-width="5"/>
+    <g fill="#083a89" stroke-linecap="round" stroke-width="20">
+      <rect x="169" y="243" width="23" height="46" rx="11.5"/>
+      <rect x="320" y="243" width="23" height="46" rx="11.5"/>
+      <use xlink:href="#smile" fill="none" stroke="white" opacity=".65" transform="translate(0 3)"/>
+      <use xlink:href="#smile" fill="none" stroke="#083a89"/>
+    </g>
+  </g>
+</svg>

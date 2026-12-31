@@ -66,7 +66,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let nested = dir.path().join("a").join("..").join("a");
         fs::create_dir(dir.path().join("a")).unwrap();
-        assert_eq!(normalize_path(&nested), fs::canonicalize(dir.path().join("a")).unwrap());
+        assert_eq!(
+            normalize_path(&nested),
+            fs::canonicalize(dir.path().join("a")).unwrap()
+        );
     }
 
     #[test]

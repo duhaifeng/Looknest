@@ -2,20 +2,23 @@
 
 use crate::app::{Action, LooknestApp};
 use crate::format::{format_modified, format_size};
+use crate::i18n;
 use crate::icons::{Icons, SYMBOL_BOX};
 use crate::theme::{bold, palette, regular, Palette};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontId, Frame, Id, Key, Pos2, Rect, Sense, Stroke,
-    ViewportCommand,
+    self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Frame, Id, Key, LayerId, Order, Pos2,
+    Rect, Sense, Stroke, ViewportCommand,
 };
-use looknest_core::{SortDir, SortKey};
-use looknest_fs::DirEntry;
+use looknest_core::{SortDir, SortKey, TabId};
+use looknest_fs::{same_place, DirEntry};
 use std::path::PathBuf;
 
 const SIDEBAR_WIDTH: f32 = 180.0;
-const TOOLBAR_HEIGHT: f32 = 52.0;
-const TAB_HEIGHT: f32 = 30.0;
+const TOOLBAR_HEIGHT: f32 = 54.0;
+const TAB_HEIGHT: f32 = 38.0;
+const TAB_GAP: f32 = 6.0;
+const MIN_TAB_WIDTH: f32 = 124.0;
 const HEADER_HEIGHT: f32 = 26.0;
 const ROW_HEIGHT: f32 = 24.0;
 const PATH_HEIGHT: f32 = 28.0;
@@ -33,10 +36,17 @@ impl LooknestApp {
         }
         self.path_bar(ctx, p, actions);
         self.list(ctx, p, actions);
+        self.finish_favorite_drag(ctx, actions);
+        paint_drag_preview(ctx, p, &mut self.icons);
+        self.settings_panel(ctx, p, actions);
     }
 
     fn sidebar(&mut self, ctx: &egui::Context, p: Palette, actions: &mut Vec<Action>) {
         let current = self.tabs.active().path().to_path_buf();
+        let places = self.places.clone();
+        let dragging_folders = DragAndDrop::has_payload_of_type::<FolderDrag>(ctx);
+        let dragging_favorite = DragAndDrop::has_payload_of_type::<SidebarDrag>(ctx);
+        self.favorite_drop_index = None;
         egui::SidePanel::left("sidebar")
             .resizable(false)
             .exact_width(SIDEBAR_WIDTH)
@@ -44,54 +54,118 @@ impl LooknestApp {
             .frame(Frame::new().fill(p.sidebar))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
+                self.sidebar_rect = full;
                 drag_window(
                     ui,
                     Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR_HEIGHT)),
                     "sidebar-drag",
                 );
+                let drop_rect =
+                    Rect::from_min_max(pos2(full.left(), full.top() + TOOLBAR_HEIGHT), full.max);
+                self.favorites_rect = drop_rect;
+                let drop = ui.interact(drop_rect, Id::new("favorites-drop"), Sense::hover());
+                if (dragging_folders || dragging_favorite) && drop.contains_pointer() {
+                    ui.painter().rect_filled(drop_rect, 0.0, p.hover);
+                }
+
                 let mut y = full.top() + TOOLBAR_HEIGHT;
                 label(
                     ui.painter(),
                     pos2(full.left() + 18.0, y + 8.0),
                     140.0,
-                    "个人收藏",
+                    i18n::t(i18n::Key::Favorites),
                     bold(11.0),
                     p.secondary,
                 );
                 y += 22.0;
 
-                for place in &self.places {
-                    let rect = Rect::from_min_size(
-                        pos2(full.left() + 10.0, y),
-                        vec2(full.width() - 20.0, 28.0),
-                    );
-                    let response = ui.interact(rect, Id::new(("place", place.id)), Sense::click());
-                    if place.path == current {
-                        ui.painter().rect_filled(rect, 6.0, p.sidebar_selected);
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, p.hover);
-                    }
-                    let symbol = match place.id {
-                        "home" => "house",
-                        "desktop" => "menubar.dock.rectangle",
-                        "documents" => "doc",
-                        _ => "arrow.down.circle",
-                    };
-                    let center = pos2(rect.left() + 17.0, rect.center().y);
-                    paint_symbol(ui, &mut self.icons, symbol, center, SYMBOL_BOX, p.accent);
-                    label(
-                        ui.painter(),
-                        pos2(rect.left() + 34.0, rect.center().y),
-                        rect.width() - 40.0,
-                        place.label,
-                        regular(13.0),
-                        p.text,
-                    );
-                    if response.clicked() {
-                        actions.push(Action::Navigate(place.path.clone()));
-                    }
-                    y += 30.0;
-                }
+                let list_rect =
+                    Rect::from_min_max(pos2(full.left(), y), pos2(full.right(), full.bottom()));
+                let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+                list_ui.set_clip_rect(list_rect);
+                self.sidebar_item_rects.clear();
+                egui::ScrollArea::vertical()
+                    .id_salt("favorites")
+                    .auto_shrink([false, false])
+                    .show(&mut list_ui, |ui| {
+                        let height = (places.len() as f32 * 30.0).max(list_rect.height());
+                        ui.set_min_size(vec2(full.width(), height));
+                        let content = ui.max_rect();
+                        let mut y = content.top();
+                        for place in &places {
+                            let rect = Rect::from_min_size(
+                                pos2(full.left() + 10.0, y),
+                                vec2(full.width() - 20.0, 28.0),
+                            );
+                            self.sidebar_item_rects.push((place.path.clone(), rect));
+                            let response = ui.interact(
+                                rect,
+                                Id::new(("place", place.id.as_str())),
+                                Sense::click_and_drag(),
+                            );
+                            let selected = same_place(&place.path, &current);
+                            if selected {
+                                ui.painter().rect_filled(rect, 6.0, p.sidebar_selected);
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(rect, 6.0, p.hover);
+                            }
+                            paint_place_icon(ui, &mut self.icons, place, rect, p);
+                            label(
+                                ui.painter(),
+                                pos2(rect.left() + 34.0, rect.center().y),
+                                rect.width() - 40.0,
+                                &i18n::place_label(place),
+                                regular(13.0),
+                                p.text,
+                            );
+                            if response.clicked() {
+                                actions.push(Action::Navigate(place.path.clone()));
+                            }
+                            if response.drag_started() {
+                                DragAndDrop::set_payload(
+                                    ui.ctx(),
+                                    SidebarDrag {
+                                        path: place.path.clone(),
+                                        label: i18n::place_label(place),
+                                    },
+                                );
+                            }
+                            response.context_menu(|ui| {
+                                ui.set_min_width(160.0);
+                                if ui.button(i18n::t(i18n::Key::Open)).clicked() {
+                                    actions.push(Action::Navigate(place.path.clone()));
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::OpenInNewTab)).clicked() {
+                                    actions.push(Action::OpenInNewTab(place.path.clone()));
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::GetInfo)).clicked() {
+                                    actions.push(Action::ShowInfoFor(vec![place.path.clone()]));
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.button(i18n::t(i18n::Key::RemoveFromFavorites)).clicked() {
+                                    actions.push(Action::RemoveFavorite(place.path.clone()));
+                                    ui.close_menu();
+                                }
+                            });
+                            y += 30.0;
+                        }
+
+                        if (dragging_folders || dragging_favorite) && drop.contains_pointer() {
+                            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                                let index = favorite_drop_index(pos, &self.sidebar_item_rects);
+                                self.favorite_drop_index = Some(index);
+                                let line_y = favorite_drop_line_y(index, &self.sidebar_item_rects);
+                                ui.painter().hline(
+                                    (full.left() + 12.0)..=(full.right() - 12.0),
+                                    line_y,
+                                    Stroke::new(2.0_f32, p.accent),
+                                );
+                            }
+                        }
+                    });
 
                 ui.painter().vline(
                     full.right() - 0.5,
@@ -101,6 +175,58 @@ impl LooknestApp {
             });
     }
 
+    fn finish_favorite_drag(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let pointer = ctx.input(|input| input.pointer.interact_pos());
+        let released = ctx.input(|input| input.pointer.any_released());
+        if released {
+            if let Some(pos) = pointer {
+                if self.favorites_rect.contains(pos) {
+                    let index = self
+                        .favorite_drop_index
+                        .unwrap_or_else(|| favorite_drop_index(pos, &self.sidebar_item_rects));
+                    if DragAndDrop::has_payload_of_type::<FolderDrag>(ctx) {
+                        if let Some(payload) = DragAndDrop::take_payload::<FolderDrag>(ctx) {
+                            actions.push(Action::AddFavorites {
+                                paths: payload.paths.clone(),
+                                index: Some(index),
+                            });
+                        }
+                    } else if DragAndDrop::has_payload_of_type::<SidebarDrag>(ctx) {
+                        if let Some(payload) = DragAndDrop::take_payload::<SidebarDrag>(ctx) {
+                            actions.push(Action::MoveFavorite {
+                                path: payload.path.clone(),
+                                index,
+                            });
+                        }
+                    }
+                } else if !self.sidebar_rect.contains(pos)
+                    && DragAndDrop::has_payload_of_type::<SidebarDrag>(ctx)
+                {
+                    if let Some(payload) = DragAndDrop::take_payload::<SidebarDrag>(ctx) {
+                        actions.push(Action::RemoveFavorite(payload.path.clone()));
+                    }
+                }
+            }
+        }
+
+        let dropped: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            if let Some(pos) = pointer.filter(|pos| self.favorites_rect.contains(*pos)) {
+                actions.push(Action::AddFavorites {
+                    paths: dropped,
+                    index: Some(favorite_drop_index(pos, &self.sidebar_item_rects)),
+                });
+            }
+        }
+    }
+
     fn toolbar(&mut self, ctx: &egui::Context, p: Palette, actions: &mut Vec<Action>) {
         let title = self.folder_name(self.tabs.active().path());
         let tab = self.tabs.active();
@@ -108,6 +234,7 @@ impl LooknestApp {
         let can_parent = tab.path().parent().is_some();
         let (show_hidden, sort_key, sort_dir) = (tab.show_hidden, tab.sort_key, tab.sort_dir);
         let path = tab.path().to_path_buf();
+        let has_tabs = self.tabs.tabs().len() > 1;
         let icons = &mut self.icons;
 
         egui::TopBottomPanel::top("toolbar")
@@ -118,46 +245,117 @@ impl LooknestApp {
                 let full = ui.max_rect();
                 drag_window(ui, full, "toolbar-drag");
                 let y = full.center().y;
-                let slot = |x: f32| Rect::from_center_size(pos2(x, y), vec2(30.0, 28.0));
-
-                let mut x = full.left() + 24.0;
-                for (symbol, enabled, tip, action) in [
-                    ("chevron.left", can_back, "后退 ⌘[", Action::Back),
-                    ("chevron.right", can_forward, "前进 ⌘]", Action::Forward),
-                    ("arrow.up", can_parent, "上层文件夹 ⌘↑", Action::Parent),
+                let slot = |x: f32| Rect::from_center_size(pos2(x, y), vec2(36.0, 36.0));
+                let back = slot(full.left() + 30.0);
+                let forward = slot(back.center().x + 36.0);
+                let parent = slot(forward.center().x + 44.0);
+                raised_surface(ui, p, back.union(forward));
+                raised_surface(ui, p, parent);
+                for (rect, symbol, enabled, tip, action) in [
+                    (
+                        back,
+                        "chevron.left",
+                        can_back,
+                        i18n::t(i18n::Key::Back),
+                        Action::Back,
+                    ),
+                    (
+                        forward,
+                        "chevron.right",
+                        can_forward,
+                        i18n::t(i18n::Key::Forward),
+                        Action::Forward,
+                    ),
+                    (
+                        parent,
+                        "arrow.up",
+                        can_parent,
+                        i18n::t(i18n::Key::Parent),
+                        Action::Parent,
+                    ),
                 ] {
-                    if icon_button(ui, icons, p, slot(x), symbol, enabled, tip).clicked() {
+                    if icon_button(ui, icons, p, rect, symbol, enabled, tip).clicked() {
                         actions.push(action);
                     }
-                    x += 32.0;
                 }
+
+                // 多标签时把新建按钮移到标签栏末尾，避免出现两个加号。
+                let last = slot(full.right() - 30.0);
+                let settings = last;
+                let plus = slot(settings.center().x - 36.0);
+                let terminal = if has_tabs {
+                    plus
+                } else {
+                    slot(plus.center().x - 36.0)
+                };
+                let visibility = slot(terminal.center().x - 44.0);
+                let sort_rect = slot(visibility.center().x - 36.0);
+                raised_surface(ui, p, sort_rect.union(visibility));
+                if has_tabs {
+                    raised_surface(ui, p, terminal.union(settings));
+                } else {
+                    raised_surface(ui, p, terminal.union(plus));
+                    raised_surface(ui, p, settings);
+                }
+                let x = parent.right() + 14.0;
                 label(
                     ui.painter(),
                     pos2(x, y),
-                    (full.right() - 160.0 - x).max(0.0),
+                    sort_rect.left() - 12.0 - x,
                     &title,
-                    bold(15.0),
+                    bold(16.0),
                     p.text,
                 );
 
-                let mut x = full.right() - 24.0;
-                if icon_button(ui, icons, p, slot(x), "terminal", true, "在终端打开当前文件夹")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    icons,
+                    p,
+                    terminal,
+                    "terminal",
+                    true,
+                    i18n::t(i18n::Key::OpenTerminalHere),
+                )
+                .clicked()
                 {
-                    actions.push(Action::Terminal(path.clone()));
+                    actions.push(Action::Terminal(path));
                 }
-                x -= 34.0;
-                if icon_button(ui, icons, p, slot(x), "plus", true, "新建标签页 ⌘T").clicked() {
+                if !has_tabs
+                    && icon_button(ui, icons, p, plus, "plus", true, i18n::t(i18n::Key::NewTab))
+                        .clicked()
+                {
                     actions.push(Action::NewTab);
                 }
-                x -= 34.0;
-                let eye = if show_hidden { "eye" } else { "eye.slash" };
-                let tip = "显示/隐藏隐藏文件 ⇧⌘.";
-                if icon_button(ui, icons, p, slot(x), eye, true, tip).clicked() {
+                if icon_button(
+                    ui,
+                    icons,
+                    p,
+                    settings,
+                    "gearshape",
+                    true,
+                    i18n::t(i18n::Key::Settings),
+                )
+                .clicked()
+                {
+                    actions.push(Action::ToggleSettings);
+                }
+                let (eye, tip) = if show_hidden {
+                    ("eye.fill", i18n::t(i18n::Key::HideHidden))
+                } else {
+                    ("eye.slash", i18n::t(i18n::Key::ShowHidden))
+                };
+                if icon_button(ui, icons, p, visibility, eye, true, tip).clicked() {
                     actions.push(Action::ToggleHidden);
                 }
-                x -= 34.0;
-                let sort = icon_button(ui, icons, p, slot(x), "arrow.up.arrow.down", true, "排序");
+                let sort = icon_button(
+                    ui,
+                    icons,
+                    p,
+                    sort_rect,
+                    "arrow.up.arrow.down",
+                    true,
+                    i18n::t(i18n::Key::Sort),
+                );
                 let popup = Id::new("sort-popup");
                 if sort.clicked() {
                     ui.memory_mut(|memory| memory.toggle_popup(popup));
@@ -170,9 +368,9 @@ impl LooknestApp {
                     |ui| {
                         ui.set_min_width(130.0);
                         for (key, name) in [
-                            (SortKey::Name, "名称"),
-                            (SortKey::Modified, "修改日期"),
-                            (SortKey::Size, "大小"),
+                            (SortKey::Name, i18n::t(i18n::Key::Name)),
+                            (SortKey::Modified, i18n::t(i18n::Key::Modified)),
+                            (SortKey::Size, i18n::t(i18n::Key::Size)),
                         ] {
                             let mark = match (key == sort_key, sort_dir) {
                                 (false, _) => "    ",
@@ -187,11 +385,13 @@ impl LooknestApp {
                     },
                 );
 
-                ui.painter().hline(
-                    full.x_range(),
-                    full.bottom() - 0.5,
-                    Stroke::new(1.0_f32, p.hairline),
-                );
+                if !has_tabs {
+                    ui.painter().hline(
+                        full.x_range(),
+                        full.bottom() - 0.5,
+                        Stroke::new(1.0_f32, p.hairline),
+                    );
+                }
             });
     }
 
@@ -208,61 +408,68 @@ impl LooknestApp {
         egui::TopBottomPanel::top("tabs")
             .exact_height(TAB_HEIGHT)
             .show_separator_line(false)
-            .frame(Frame::new().fill(p.sidebar))
+            .frame(Frame::new().fill(p.toolbar))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                let width = (full.width() - 30.0) / tabs.len() as f32;
-                let line = Stroke::new(1.0_f32, p.hairline);
-                for (index, (id, title)) in tabs.iter().enumerate() {
-                    let rect = Rect::from_min_size(
-                        pos2(full.left() + width * index as f32, full.top()),
-                        vec2(width, full.height()),
-                    );
-                    let response = ui.interact(rect, Id::new(("tab", id.0)), Sense::click());
-                    let hovered = ui.rect_contains_pointer(rect);
-                    if *id == active {
-                        ui.painter().rect_filled(rect, 0.0, p.toolbar);
-                    } else if hovered {
-                        ui.painter().rect_filled(rect, 0.0, p.hover);
-                    }
-                    ui.painter().vline(rect.right() - 0.5, rect.y_range(), line);
-
-                    let color = if *id == active { p.text } else { p.secondary };
-                    let galley = layout(ui.painter(), width - 56.0, title, regular(12.0), color);
-                    let pos = rect.center() - galley.size() / 2.0;
-                    ui.painter().galley(pos, galley, color);
-
-                    if hovered {
-                        let close = Rect::from_center_size(
-                            pos2(rect.left() + 15.0, rect.center().y),
-                            vec2(18.0, 18.0),
-                        );
-                        let close_response =
-                            ui.interact(close, Id::new(("tab-close", id.0)), Sense::click());
-                        if close_response.hovered() {
-                            ui.painter().rect_filled(close, 4.0, p.hover);
-                        }
-                        paint_symbol(ui, icons, "xmark", close.center(), 12.0, p.secondary);
-                        if close_response.clicked() {
-                            actions.push(Action::CloseTab(Some(*id)));
-                            continue;
-                        }
-                    }
-                    if response.middle_clicked() {
-                        actions.push(Action::CloseTab(Some(*id)));
-                    } else if response.clicked() {
-                        actions.push(Action::ActivateTab(*id));
-                    }
-                }
                 let add = Rect::from_center_size(
-                    pos2(full.right() - 15.0, full.center().y),
-                    vec2(24.0, 22.0),
+                    pos2(full.right() - 30.0, full.center().y - 2.0),
+                    vec2(28.0, 28.0),
                 );
-                if icon_button(ui, icons, p, add, "plus", true, "新建标签页 ⌘T").clicked() {
+                let mut strip = full;
+                strip.min.x += 12.0;
+                strip.max.x = add.left() - 8.0;
+                let count = tabs.len() as f32;
+                let step = ((strip.width() + TAB_GAP) / count).max(MIN_TAB_WIDTH + TAB_GAP);
+                // 只在切换标签或布局变化时跟随选中项，避免打断手动滚动。
+                let reveal = ctx.data_mut(|data| {
+                    let last = data.get_temp_mut_or_default::<Option<(TabId, usize, f32)>>(
+                        Id::new("tab-layout"),
+                    );
+                    let key = (active, tabs.len(), strip.width());
+                    last.replace(key) != Some(key)
+                });
+                let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+                strip_ui.style_mut().always_scroll_the_only_direction = true;
+                egui::ScrollArea::horizontal()
+                    .id_salt("tab-scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(&mut strip_ui, |ui| {
+                        ui.set_min_size(vec2(step * count - TAB_GAP, strip.height()));
+                        let start = ui.max_rect().left();
+                        for (index, (id, title)) in tabs.iter().enumerate() {
+                            let rect = Rect::from_min_size(
+                                pos2(start + step * index as f32, add.top()),
+                                vec2(step - TAB_GAP, add.height()),
+                            );
+                            if reveal && *id == active {
+                                ui.scroll_to_rect(rect, None);
+                            }
+                            if !ui.is_rect_visible(rect) {
+                                continue;
+                            }
+                            actions.extend(tab_button(
+                                ui,
+                                icons,
+                                p,
+                                rect,
+                                *id,
+                                title,
+                                *id == active,
+                            ));
+                        }
+                    });
+
+                raised_surface(ui, p, add);
+                if icon_button(ui, icons, p, add, "plus", true, i18n::t(i18n::Key::NewTab))
+                    .clicked()
+                {
                     actions.push(Action::NewTab);
                 }
-                ui.painter()
-                    .hline(full.x_range(), full.bottom() - 0.5, line);
+                ui.painter().hline(
+                    full.x_range(),
+                    full.bottom() - 0.5,
+                    Stroke::new(1.0_f32, p.hairline),
+                );
             });
     }
 
@@ -272,11 +479,11 @@ impl LooknestApp {
         let count = view.map(|view| view.visible.len()).unwrap_or(0);
         let selected = tab.selection.len();
         let mut summary = if view.is_some_and(|view| view.loading && count == 0) {
-            "正在读取…".to_string()
+            i18n::t(i18n::Key::Loading).to_string()
         } else if selected > 0 {
-            format!("已选 {selected} 项（共 {count} 项）")
+            i18n::selected_count(selected, count)
         } else {
-            format!("{count} 项")
+            i18n::items_count(count)
         };
         if !self.status.is_empty() {
             summary = format!("{} · {summary}", self.status);
@@ -323,7 +530,7 @@ impl LooknestApp {
 
                 let background = ui
                     .interact(full, Id::new("path-background"), Sense::click())
-                    .on_hover_text("点击空白处可直接输入路径 ⌘L");
+                    .on_hover_text(i18n::t(i18n::Key::EditPathHint));
                 if background.clicked() {
                     actions.push(Action::EditPath);
                 }
@@ -407,6 +614,7 @@ impl LooknestApp {
         let entries: &[DirEntry] = view.map(|view| view.visible.as_slice()).unwrap_or_default();
         let error = view.and_then(|view| view.error.as_deref());
         let focused = ctx.input(|input| input.focused);
+        let cut_paths = self.cut_paths.clone();
         let icons = &mut self.icons;
         let scroll_to = self.scroll_to.take();
         #[cfg(test)]
@@ -424,7 +632,8 @@ impl LooknestApp {
                 let columns = Columns::new(full);
                 columns.header(ui, icons, p, tab.sort_key, tab.sort_dir, actions);
 
-                let body = Rect::from_min_max(pos2(full.left(), full.top() + HEADER_HEIGHT), full.max);
+                let body =
+                    Rect::from_min_max(pos2(full.left(), full.top() + HEADER_HEIGHT), full.max);
                 let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
                 body_ui.set_clip_rect(body);
                 egui::ScrollArea::vertical()
@@ -458,15 +667,23 @@ impl LooknestApp {
                         }
                         background.context_menu(|ui| {
                             let here = tab.path().to_path_buf();
-                            if ui.button("新建标签页").clicked() {
+                            if ui.button(i18n::t(i18n::Key::NewTabMenu)).clicked() {
                                 actions.push(Action::NewTab);
                                 ui.close_menu();
                             }
-                            if ui.button("在终端打开").clicked() {
+                            if ui.button(i18n::t(i18n::Key::OpenInTerminal)).clicked() {
                                 actions.push(Action::Terminal(here.clone()));
                                 ui.close_menu();
                             }
-                            if ui.button("复制路径").clicked() {
+                            if ui.button(i18n::t(i18n::Key::GetInfo)).clicked() {
+                                actions.push(Action::ShowInfoFor(vec![here.clone()]));
+                                ui.close_menu();
+                            }
+                            if ui.button(i18n::t(i18n::Key::Paste)).clicked() {
+                                actions.push(Action::PasteFiles);
+                                ui.close_menu();
+                            }
+                            if ui.button(i18n::t(i18n::Key::CopyPath)).clicked() {
                                 actions.push(Action::Copy(vec![here]));
                                 ui.close_menu();
                             }
@@ -486,8 +703,11 @@ impl LooknestApp {
                             let rect = row_rect(index);
                             #[cfg(test)]
                             row_rects.push(rect);
-                            let response =
-                                ui.interact(rect, Id::new(("row", &entry.path)), Sense::click());
+                            let response = ui.interact(
+                                rect,
+                                Id::new(("row", &entry.path)),
+                                Sense::click_and_drag(),
+                            );
                             let selected = tab.selection.is_selected(&entry.path);
                             if selected {
                                 let fill = if focused {
@@ -497,7 +717,15 @@ impl LooknestApp {
                                 };
                                 ui.painter().rect_filled(rect, 5.0, fill);
                             }
-                            columns.row(ui, icons, p, rect, entry, selected && focused);
+                            columns.row(
+                                ui,
+                                icons,
+                                p,
+                                rect,
+                                entry,
+                                selected && focused,
+                                cut_paths.contains(&entry.path),
+                            );
 
                             if response.clicked() {
                                 let modifiers = ui.input(|input| input.modifiers);
@@ -510,6 +738,39 @@ impl LooknestApp {
                             if response.double_clicked() {
                                 actions.push(Action::Open(entry.clone()));
                             }
+                            if response.drag_started() {
+                                let folders = folders_for_drag(
+                                    entry,
+                                    selected,
+                                    tab.selection.len(),
+                                    entries,
+                                    |path| tab.selection.is_selected(path),
+                                );
+                                if !folders.is_empty() {
+                                    if !selected {
+                                        actions.push(Action::Click {
+                                            index,
+                                            command: false,
+                                            shift: false,
+                                        });
+                                    }
+                                    let label = if folders.len() == 1 {
+                                        folders[0].1.clone()
+                                    } else {
+                                        i18n::folders_count(folders.len())
+                                    };
+                                    DragAndDrop::set_payload(
+                                        ui.ctx(),
+                                        FolderDrag {
+                                            paths: folders
+                                                .into_iter()
+                                                .map(|(path, _)| path)
+                                                .collect(),
+                                            label,
+                                        },
+                                    );
+                                }
+                            }
                             // 和 Finder 一样：右键没选中的行，先选中它。
                             if response.secondary_clicked() && !selected {
                                 actions.push(Action::Click {
@@ -520,16 +781,55 @@ impl LooknestApp {
                             }
                             response.context_menu(|ui| {
                                 ui.set_min_width(140.0);
-                                if ui.button("打开").clicked() {
+                                if ui.button(i18n::t(i18n::Key::Open)).clicked() {
                                     actions.push(Action::Open(entry.clone()));
                                     ui.close_menu();
                                 }
-                                if ui.button("在终端打开").clicked() {
+                                if entry.is_dir()
+                                    && ui.button(i18n::t(i18n::Key::OpenInNewTab)).clicked()
+                                {
+                                    let paths = if selected && tab.selection.len() > 1 {
+                                        tab.selection.selected_paths()
+                                    } else {
+                                        vec![entry.path.clone()]
+                                    };
+                                    for path in paths {
+                                        actions.push(Action::OpenInNewTab(path));
+                                    }
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::OpenInTerminal)).clicked() {
                                     actions.push(Action::Terminal(entry.path.clone()));
                                     ui.close_menu();
                                 }
+                                if ui.button(i18n::t(i18n::Key::GetInfo)).clicked() {
+                                    let paths = if selected && tab.selection.len() > 1 {
+                                        tab.selection.selected_paths()
+                                    } else {
+                                        vec![entry.path.clone()]
+                                    };
+                                    actions.push(Action::ShowInfoFor(paths));
+                                    ui.close_menu();
+                                }
                                 ui.separator();
-                                if ui.button("复制路径").clicked() {
+                                if ui.button(i18n::t(i18n::Key::Copy)).clicked() {
+                                    actions.push(Action::CopyFiles);
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::Cut)).clicked() {
+                                    actions.push(Action::CutFiles);
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::Paste)).clicked() {
+                                    actions.push(Action::PasteFiles);
+                                    ui.close_menu();
+                                }
+                                if ui.button(i18n::t(i18n::Key::MoveToTrash)).clicked() {
+                                    actions.push(Action::TrashSelected);
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.button(i18n::t(i18n::Key::CopyPath)).clicked() {
                                     let paths = if selected && tab.selection.len() > 1 {
                                         tab.selection.selected_paths()
                                     } else {
@@ -579,9 +879,24 @@ impl Columns {
         let y = top + HEADER_HEIGHT / 2.0;
         let line = Stroke::new(1.0_f32, p.hairline);
         for (key, name, left, right) in [
-            (SortKey::Name, "名称", self.full.left(), self.date_x),
-            (SortKey::Modified, "修改日期", self.date_x, self.size_x),
-            (SortKey::Size, "大小", self.size_x, self.full.right()),
+            (
+                SortKey::Name,
+                i18n::t(i18n::Key::Name),
+                self.full.left(),
+                self.date_x,
+            ),
+            (
+                SortKey::Modified,
+                i18n::t(i18n::Key::Modified),
+                self.date_x,
+                self.size_x,
+            ),
+            (
+                SortKey::Size,
+                i18n::t(i18n::Key::Size),
+                self.size_x,
+                self.full.right(),
+            ),
         ] {
             let rect = Rect::from_min_max(pos2(left, top), pos2(right, top + HEADER_HEIGHT));
             let response = ui.interact(rect, Id::new(("header", name)), Sense::click());
@@ -626,6 +941,7 @@ impl Columns {
         rect: Rect,
         entry: &DirEntry,
         highlighted: bool,
+        cut: bool,
     ) {
         let y = rect.center().y;
         let (mut name_color, detail_color) = if highlighted {
@@ -634,7 +950,7 @@ impl Columns {
             (p.text, p.secondary)
         };
         let mut tint = Color32::WHITE;
-        if entry.hidden {
+        if entry.hidden || cut {
             name_color = name_color.gamma_multiply(0.55);
             tint = tint.gamma_multiply(0.55);
         }
@@ -670,13 +986,29 @@ fn error_state(ui: &mut egui::Ui, icons: &mut Icons, p: Palette, error: &str) {
     let center = ui.max_rect().center();
     let denied = error.contains("Permission denied") || error.contains("Operation not permitted");
     let (symbol, title) = if denied {
-        ("lock.fill", "没有权限查看此文件夹")
+        ("lock.fill", i18n::t(i18n::Key::PermissionDenied))
     } else {
-        ("exclamationmark.triangle", "无法打开此文件夹")
+        (
+            "exclamationmark.triangle",
+            i18n::t(i18n::Key::CannotOpenFolder),
+        )
     };
-    paint_symbol(ui, icons, symbol, center - vec2(0.0, 36.0), 40.0, p.tertiary);
+    paint_symbol(
+        ui,
+        icons,
+        symbol,
+        center - vec2(0.0, 36.0),
+        40.0,
+        p.tertiary,
+    );
     let painter = ui.painter();
-    painter.text(center, Align2::CENTER_CENTER, title, bold(14.0), p.secondary);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        title,
+        bold(14.0),
+        p.secondary,
+    );
     let detail = layout(
         painter,
         ui.max_rect().width() - 60.0,
@@ -688,6 +1020,125 @@ fn error_state(ui: &mut egui::Ui, icons: &mut Icons, p: Palette, error: &str) {
     painter.galley(pos, detail, p.tertiary);
 }
 
+fn favorite_drop_index(pos: Pos2, items: &[(PathBuf, Rect)]) -> usize {
+    for (index, (_, rect)) in items.iter().enumerate() {
+        if pos.y < rect.center().y {
+            return index;
+        }
+    }
+    items.len()
+}
+
+fn favorite_drop_line_y(index: usize, items: &[(PathBuf, Rect)]) -> f32 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    if index == 0 {
+        items[0].1.top() - 1.0
+    } else if index >= items.len() {
+        items[items.len() - 1].1.bottom() + 1.0
+    } else {
+        (items[index - 1].1.bottom() + items[index].1.top()) / 2.0
+    }
+}
+
+#[derive(Clone)]
+struct FolderDrag {
+    paths: Vec<PathBuf>,
+    label: String,
+}
+
+#[derive(Clone)]
+struct SidebarDrag {
+    path: PathBuf,
+    label: String,
+}
+
+fn folders_for_drag(
+    entry: &DirEntry,
+    selected: bool,
+    selection_len: usize,
+    entries: &[DirEntry],
+    is_selected: impl Fn(&std::path::Path) -> bool,
+) -> Vec<(PathBuf, String)> {
+    if selected && selection_len > 1 {
+        entries
+            .iter()
+            .filter(|item| item.is_dir() && is_selected(&item.path))
+            .map(|item| (item.path.clone(), item.name.clone()))
+            .collect()
+    } else if entry.is_dir() {
+        vec![(entry.path.clone(), entry.name.clone())]
+    } else {
+        Vec::new()
+    }
+}
+
+fn paint_place_icon(
+    ui: &egui::Ui,
+    icons: &mut Icons,
+    place: &looknest_fs::Place,
+    rect: Rect,
+    p: Palette,
+) {
+    let center = pos2(rect.left() + 17.0, rect.center().y);
+    let symbol = match place.id.as_str() {
+        "home" => Some("house"),
+        "desktop" => Some("menubar.dock.rectangle"),
+        "documents" => Some("doc"),
+        "downloads" => Some("arrow.down.circle"),
+        _ => None,
+    };
+    if let Some(symbol) = symbol {
+        paint_symbol(ui, icons, symbol, center, SYMBOL_BOX, p.accent);
+    } else {
+        let icon = Rect::from_center_size(center, vec2(16.0, 16.0));
+        paint_file_icon(ui, icons, &place.path, true, icon, Color32::WHITE);
+    }
+}
+
+fn paint_drag_preview(ctx: &egui::Context, p: Palette, icons: &mut Icons) {
+    let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) else {
+        return;
+    };
+    let preview = DragAndDrop::payload::<FolderDrag>(ctx)
+        .map(|payload| (payload.paths.first().cloned(), payload.label.clone(), true))
+        .or_else(|| {
+            DragAndDrop::payload::<SidebarDrag>(ctx)
+                .map(|payload| (Some(payload.path.clone()), payload.label.clone(), true))
+        });
+    let Some((path, label, is_dir)) = preview else {
+        return;
+    };
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("favorite-drag")));
+    let text = layout(&painter, 160.0, &label, regular(12.5), p.text);
+    let size = vec2(text.size().x + 36.0, 26.0);
+    let rect = Rect::from_min_size(pointer + vec2(12.0, 12.0), size);
+    painter.rect(
+        rect,
+        6.0,
+        p.raised,
+        Stroke::new(1.0_f32, p.hairline),
+        egui::StrokeKind::Inside,
+    );
+    if let Some(path) = path {
+        if let Some(texture) = icons.file(ctx, &path, is_dir) {
+            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+            painter.image(
+                texture,
+                Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(16.0, 16.0)),
+                uv,
+                Color32::WHITE,
+            );
+        }
+    }
+    painter.galley(
+        pos2(rect.left() + 26.0, rect.center().y - text.size().y / 2.0),
+        text,
+        p.text,
+    );
+}
+
 /// 标题栏被隐藏后，空白处仍可拖动窗口、双击缩放。要在按钮之前调用。
 fn drag_window(ui: &egui::Ui, rect: Rect, id: &str) {
     let response = ui.interact(rect, Id::new(id), Sense::click_and_drag());
@@ -697,6 +1148,98 @@ fn drag_window(ui: &egui::Ui, rect: Rect, id: &str) {
             .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     } else if response.drag_started() {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
+/// 工具栏按钮组和当前标签使用同一个浮起的圆角底座。
+fn raised_surface(ui: &egui::Ui, p: Palette, rect: Rect) {
+    let painter = ui.painter();
+    let radius = (rect.height() / 2.0) as u8;
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 1],
+        blur: 5,
+        spread: 0,
+        color: p.shadow,
+    };
+    painter.add(shadow.as_shape(rect, radius));
+    painter.rect(
+        rect,
+        radius,
+        p.raised,
+        Stroke::new(0.5_f32, p.shadow),
+        egui::StrokeKind::Outside,
+    );
+    let top = Rect::from_min_max(rect.min, rect.right_center());
+    painter.with_clip_rect(top).rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, p.highlight),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn tab_button(
+    ui: &egui::Ui,
+    icons: &mut Icons,
+    p: Palette,
+    rect: Rect,
+    id: TabId,
+    title: &str,
+    active: bool,
+) -> Option<Action> {
+    let response = ui.interact(rect, Id::new(("tab", id.0)), Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    if active {
+        raised_surface(ui, p, rect);
+    } else {
+        let hover = ui.ctx().animate_bool_with_time(response.id, hovered, 0.12);
+        let fill = p.tab_idle.lerp_to_gamma(p.text, 0.07 * hover);
+        ui.painter().rect_filled(rect, 14, fill);
+    }
+
+    // 为关闭按钮对称留白，悬停时标题不会左右跳动。
+    let color = if active { p.text } else { p.secondary };
+    let galley = layout(
+        ui.painter(),
+        rect.width() - 76.0,
+        title,
+        regular(12.5),
+        color,
+    );
+    if galley.elided {
+        response.clone().on_hover_text(title);
+    }
+    let pos = rect.center() - galley.size() / 2.0 + vec2(10.0, 0.0);
+    paint_symbol(
+        ui,
+        icons,
+        "folder.fill",
+        pos2(pos.x - 13.0, rect.center().y),
+        16.0,
+        if active { p.accent } else { p.secondary },
+    );
+    ui.painter().galley(pos, galley, color);
+
+    if hovered {
+        let close =
+            Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(20.0, 20.0));
+        let button = ui.interact(close, Id::new(("tab-close", id.0)), Sense::click());
+        if button.hovered() {
+            let fill = if active { p.raised } else { p.tab_idle };
+            ui.painter()
+                .rect_filled(close, 10, fill.lerp_to_gamma(p.text, 0.16));
+        }
+        paint_symbol(ui, icons, "xmark", close.center(), 13.0, color);
+        if button.clicked() || button.middle_clicked() {
+            return Some(Action::CloseTab(Some(id)));
+        }
+    }
+    if response.middle_clicked() {
+        Some(Action::CloseTab(Some(id)))
+    } else if response.clicked() {
+        Some(Action::ActivateTab(id))
+    } else {
+        None
     }
 }
 
@@ -714,17 +1257,30 @@ fn icon_button(
     } else {
         Sense::hover()
     };
-    let response = ui.interact(rect, Id::new(("button", symbol, rect.min.x as i32)), sense);
-    if enabled && response.hovered() {
-        let fill = if response.is_pointer_button_down_on() {
-            p.hover.gamma_multiply(2.0)
-        } else {
-            p.hover
-        };
-        ui.painter().rect_filled(rect, 6.0, fill);
+    let response = ui.interact(rect, ui.make_persistent_id(symbol), sense);
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id, enabled && response.hovered(), 0.1);
+    let strength = if pressed { 2.0 } else { hover };
+    ui.painter().circle_filled(
+        rect.center(),
+        rect.height() / 2.0 - 2.0,
+        p.raised.lerp_to_gamma(p.text, 0.08 * strength),
+    );
+    let color = if !enabled {
+        p.raised.lerp_to_gamma(p.text, 0.35)
+    } else if symbol == "eye.fill" {
+        p.accent
+    } else {
+        p.text
+    };
+    let center = rect.center() + vec2(0.0, if pressed { 1.0 } else { 0.0 });
+    let size = if rect.height() < 32.0 { 19.0 } else { 23.0 };
+    if enabled && !pressed {
+        paint_symbol(ui, icons, symbol, center + vec2(0.0, 1.0), size, p.shadow);
     }
-    let color = if enabled { p.secondary } else { p.tertiary };
-    paint_symbol(ui, icons, symbol, rect.center(), SYMBOL_BOX, color);
+    paint_symbol(ui, icons, symbol, center, size, color);
     response.on_hover_text(tooltip)
 }
 

@@ -51,7 +51,10 @@ fn compare_entries(left: &DirEntry, right: &DirEntry, key: SortKey, dir: SortDir
 
     let ordering = match key {
         SortKey::Name => compare_name(&left.name, &right.name),
-        SortKey::Size => left.size.cmp(&right.size).then_with(|| compare_name(&left.name, &right.name)),
+        SortKey::Size => left
+            .size
+            .cmp(&right.size)
+            .then_with(|| compare_name(&left.name, &right.name)),
         SortKey::Modified => left
             .modified
             .cmp(&right.modified)
@@ -65,7 +68,9 @@ fn compare_entries(left: &DirEntry, right: &DirEntry, key: SortKey, dir: SortDir
 }
 
 fn compare_name(left: &str, right: &str) -> Ordering {
-    left.to_lowercase().cmp(&right.to_lowercase()).then_with(|| left.cmp(right))
+    left.to_lowercase()
+        .cmp(&right.to_lowercase())
+        .then_with(|| left.cmp(right))
 }
 
 #[cfg(test)]

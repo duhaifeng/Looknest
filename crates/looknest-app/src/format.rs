@@ -1,4 +1,5 @@
-use chrono::{DateTime, Local};
+use crate::i18n;
+use chrono::{DateTime, Datelike, Local, Timelike};
 use std::time::SystemTime;
 
 /// 和 Finder 一样按 1000 进位。
@@ -8,7 +9,7 @@ pub fn format_size(size: u64, is_dir: bool) -> String {
     }
     let bytes = size as f64;
     if size < 1_000 {
-        format!("{size} 字节")
+        i18n::bytes(size)
     } else if size < 1_000_000 {
         format!("{:.0} KB", bytes / 1e3)
     } else if size < 1_000_000_000 {
@@ -25,11 +26,12 @@ pub fn format_modified(modified: Option<SystemTime>) -> String {
     let time: DateTime<Local> = modified.into();
     let today = Local::now().date_naive();
     let date = time.date_naive();
+    let clock = format!("{:02}:{:02}", time.hour(), time.minute());
     if date == today {
-        time.format("今天 %H:%M").to_string()
+        i18n::today(&clock)
     } else if Some(date) == today.pred_opt() {
-        time.format("昨天 %H:%M").to_string()
+        i18n::yesterday(&clock)
     } else {
-        time.format("%Y年%-m月%-d日 %H:%M").to_string()
+        i18n::date_time(date.year(), date.month(), date.day(), &clock)
     }
 }

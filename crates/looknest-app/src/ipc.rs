@@ -27,25 +27,23 @@ pub fn start_server() -> std::io::Result<Receiver<PathBuf>> {
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let _ = stream.set_nonblocking(false);
-                    let mut reader = BufReader::new(stream);
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).is_ok() {
-                        let path = PathBuf::from(line.trim());
-                        if !path.as_os_str().is_empty() {
-                            let _ = tx.send(path);
-                        }
+    thread::spawn(move || loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok() {
+                    let path = PathBuf::from(line.trim());
+                    if !path.as_os_str().is_empty() {
+                        let _ = tx.send(path);
                     }
                 }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(80));
-                }
-                Err(_) => thread::sleep(Duration::from_millis(200)),
             }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(80));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(200)),
         }
     });
     Ok(rx)

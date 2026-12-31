@@ -1,10 +1,11 @@
 //! macOS 屏幕顶部的原生菜单。带快捷键的命令都从这里进来。
 
 use crate::app::Action;
+use crate::i18n;
 use eframe::egui;
+use looknest_core::SortKey;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use looknest_core::SortKey;
 use std::sync::mpsc::{self, Receiver};
 
 pub struct NativeMenu {
@@ -23,59 +24,144 @@ impl NativeMenu {
         let separator = PredefinedMenuItem::separator;
 
         let app = Submenu::with_items(
-            "Looknest",
+            i18n::t(i18n::Key::AppMenu),
             true,
             &[
-                &PredefinedMenuItem::about(Some("关于 Looknest"), None),
+                &PredefinedMenuItem::about(Some(i18n::t(i18n::Key::About)), None),
                 &separator(),
-                &PredefinedMenuItem::hide(Some("隐藏 Looknest")),
-                &PredefinedMenuItem::hide_others(Some("隐藏其他")),
-                &PredefinedMenuItem::show_all(Some("全部显示")),
+                &item(
+                    "settings",
+                    i18n::t(i18n::Key::SettingsMenu),
+                    Some((CMD, Code::Comma)),
+                ),
                 &separator(),
-                &PredefinedMenuItem::quit(Some("退出 Looknest")),
+                &PredefinedMenuItem::hide(Some(i18n::t(i18n::Key::HideApp))),
+                &PredefinedMenuItem::hide_others(Some(i18n::t(i18n::Key::HideOthers))),
+                &PredefinedMenuItem::show_all(Some(i18n::t(i18n::Key::ShowAll))),
+                &separator(),
+                &PredefinedMenuItem::quit(Some(i18n::t(i18n::Key::Quit))),
             ],
         )?;
         let file = Submenu::with_items(
-            "文件",
+            i18n::t(i18n::Key::FileMenu),
             true,
             &[
-                &item("new-tab", "新建标签页", Some((CMD, Code::KeyT))),
-                &item("open", "打开", Some((CMD, Code::KeyO))),
-                &item("terminal", "在终端打开", None),
-                &item("copy", "复制路径", Some((CMD | Modifiers::ALT, Code::KeyC))),
+                &item(
+                    "new-tab",
+                    i18n::t(i18n::Key::NewTabMenu),
+                    Some((CMD, Code::KeyT)),
+                ),
+                &item(
+                    "open",
+                    i18n::t(i18n::Key::OpenMenu),
+                    Some((CMD, Code::KeyO)),
+                ),
+                &item("open-new-tab", i18n::t(i18n::Key::OpenInNewTab), None),
+                &item("terminal", i18n::t(i18n::Key::OpenInTerminal), None),
+                &item(
+                    "get-info",
+                    i18n::t(i18n::Key::GetInfo),
+                    Some((CMD, Code::KeyI)),
+                ),
                 &separator(),
-                &item("close-tab", "关闭标签页", Some((CMD, Code::KeyW))),
+                &item(
+                    "trash",
+                    i18n::t(i18n::Key::MoveToTrash),
+                    Some((CMD, Code::Backspace)),
+                ),
+                &separator(),
+                &item(
+                    "close-tab",
+                    i18n::t(i18n::Key::CloseTab),
+                    Some((CMD, Code::KeyW)),
+                ),
+            ],
+        )?;
+        let edit = Submenu::with_items(
+            i18n::t(i18n::Key::EditMenu),
+            true,
+            &[
+                &item("cut", i18n::t(i18n::Key::Cut), Some((CMD, Code::KeyX))),
+                &item("copy", i18n::t(i18n::Key::Copy), Some((CMD, Code::KeyC))),
+                &item("paste", i18n::t(i18n::Key::Paste), Some((CMD, Code::KeyV))),
+                &item(
+                    "select-all",
+                    i18n::t(i18n::Key::SelectAll),
+                    Some((CMD, Code::KeyA)),
+                ),
+                &separator(),
+                &item(
+                    "copy-path",
+                    i18n::t(i18n::Key::CopyPath),
+                    Some((CMD | Modifiers::ALT, Code::KeyC)),
+                ),
             ],
         )?;
         let view = Submenu::with_items(
-            "显示",
+            i18n::t(i18n::Key::ViewMenu),
             true,
             &[
-                &item("hidden", "显示/隐藏隐藏文件", Some((shift_cmd, Code::Period))),
+                &item(
+                    "hidden",
+                    i18n::t(i18n::Key::ToggleHidden),
+                    Some((shift_cmd, Code::Period)),
+                ),
                 &separator(),
-                &item("sort-name", "按名称排序", None),
-                &item("sort-modified", "按修改日期排序", None),
-                &item("sort-size", "按大小排序", None),
+                &item("sort-name", i18n::t(i18n::Key::SortByName), None),
+                &item("sort-modified", i18n::t(i18n::Key::SortByModified), None),
+                &item("sort-size", i18n::t(i18n::Key::SortBySize), None),
             ],
         )?;
         let go = Submenu::with_items(
-            "前往",
+            i18n::t(i18n::Key::GoMenu),
             true,
             &[
-                &item("back", "后退", Some((CMD, Code::BracketLeft))),
-                &item("forward", "前进", Some((CMD, Code::BracketRight))),
-                &item("parent", "上层文件夹", Some((CMD, Code::ArrowUp))),
+                &item(
+                    "back",
+                    i18n::t(i18n::Key::BackMenu),
+                    Some((CMD, Code::BracketLeft)),
+                ),
+                &item(
+                    "forward",
+                    i18n::t(i18n::Key::ForwardMenu),
+                    Some((CMD, Code::BracketRight)),
+                ),
+                &item(
+                    "parent",
+                    i18n::t(i18n::Key::ParentMenu),
+                    Some((CMD, Code::ArrowUp)),
+                ),
                 &separator(),
-                &item("place-home", "家目录", Some((shift_cmd, Code::KeyH))),
-                &item("place-desktop", "桌面", Some((shift_cmd, Code::KeyD))),
-                &item("place-documents", "文稿", Some((shift_cmd, Code::KeyO))),
-                &item("place-downloads", "下载", Some((CMD | Modifiers::ALT, Code::KeyL))),
+                &item(
+                    "place-home",
+                    i18n::t(i18n::Key::Home),
+                    Some((shift_cmd, Code::KeyH)),
+                ),
+                &item(
+                    "place-desktop",
+                    i18n::t(i18n::Key::Desktop),
+                    Some((shift_cmd, Code::KeyD)),
+                ),
+                &item(
+                    "place-documents",
+                    i18n::t(i18n::Key::Documents),
+                    Some((shift_cmd, Code::KeyO)),
+                ),
+                &item(
+                    "place-downloads",
+                    i18n::t(i18n::Key::Downloads),
+                    Some((CMD | Modifiers::ALT, Code::KeyL)),
+                ),
                 &separator(),
-                &item("edit-path", "前往文件夹…", Some((CMD, Code::KeyL))),
+                &item(
+                    "edit-path",
+                    i18n::t(i18n::Key::GoToFolder),
+                    Some((CMD, Code::KeyL)),
+                ),
             ],
         )?;
 
-        let menu = Menu::with_items(&[&app, &file, &view, &go])?;
+        let menu = Menu::with_items(&[&app, &file, &edit, &view, &go])?;
         menu.init_for_nsapp();
 
         let (tx, rx) = mpsc::channel();
@@ -90,11 +176,19 @@ impl NativeMenu {
     pub fn actions(&self) -> impl Iterator<Item = Action> + '_ {
         self.rx.try_iter().filter_map(|id| {
             Some(match id.as_str() {
+                "settings" => Action::ToggleSettings,
                 "new-tab" => Action::NewTab,
                 "close-tab" => Action::CloseTab(None),
                 "open" => Action::OpenSelected,
+                "open-new-tab" => Action::OpenSelectedInNewTab,
                 "terminal" => Action::TerminalSelected,
-                "copy" => Action::CopySelected,
+                "get-info" => Action::ShowInfo,
+                "copy" => Action::CopyFiles,
+                "cut" => Action::CutFiles,
+                "paste" => Action::PasteFiles,
+                "select-all" => Action::SelectAll,
+                "trash" => Action::TrashSelected,
+                "copy-path" => Action::CopySelected,
                 "hidden" => Action::ToggleHidden,
                 "sort-name" => Action::Sort(SortKey::Name),
                 "sort-modified" => Action::Sort(SortKey::Modified),

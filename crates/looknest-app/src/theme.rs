@@ -7,6 +7,10 @@ use std::sync::Arc;
 pub struct Palette {
     pub sidebar: Color32,
     pub toolbar: Color32,
+    pub raised: Color32,
+    pub shadow: Color32,
+    pub highlight: Color32,
+    pub tab_idle: Color32,
     pub content: Color32,
     pub stripe: Color32,
     pub hairline: Color32,
@@ -25,7 +29,11 @@ pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
             sidebar: rgb(42, 41, 44),
-            toolbar: rgb(50, 49, 52),
+            toolbar: rgb(40, 41, 44),
+            raised: rgb(77, 79, 86),
+            shadow: Color32::from_black_alpha(85),
+            highlight: Color32::from_white_alpha(9),
+            tab_idle: rgb(53, 54, 58),
             content: rgb(30, 30, 31),
             stripe: rgb(39, 39, 40),
             hairline: rgb(62, 61, 65),
@@ -41,7 +49,11 @@ pub fn palette(dark: bool) -> Palette {
     } else {
         Palette {
             sidebar: rgb(234, 232, 234),
-            toolbar: rgb(246, 245, 246),
+            toolbar: rgb(244, 246, 249),
+            raised: rgb(252, 253, 255),
+            shadow: Color32::from_black_alpha(34),
+            highlight: Color32::WHITE,
+            tab_idle: rgb(231, 233, 237),
             content: rgb(255, 255, 255),
             stripe: rgb(244, 245, 245),
             hairline: rgb(218, 217, 220),
@@ -119,7 +131,12 @@ fn install_fonts(ctx: &egui::Context) {
     const CJK: &[(&str, u32, u32, f32)] = &[
         ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0, 2, 0.18),
         ("/System/Library/Fonts/STHeiti Medium.ttc", 1, 1, 0.0),
-        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0, 0, 0.0),
+        (
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            0,
+            0,
+            0.0,
+        ),
         ("C:\\Windows\\Fonts\\msyh.ttc", 0, 0, 0.0),
     ];
     if let Some((bytes, index, bold_index, y_offset)) = CJK
@@ -140,9 +157,9 @@ fn install_fonts(ctx: &egui::Context) {
 
     regular.extend(fallback.iter().cloned());
     strong.extend(fallback);
+    fonts.families.insert(FontFamily::Proportional, regular);
     fonts
         .families
-        .insert(FontFamily::Proportional, regular);
-    fonts.families.insert(FontFamily::Name("bold".into()), strong);
+        .insert(FontFamily::Name("bold".into()), strong);
     ctx.set_fonts(fonts);
 }

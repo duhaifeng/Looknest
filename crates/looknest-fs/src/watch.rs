@@ -51,7 +51,9 @@ impl DirWatcher {
             if path.is_dir() {
                 self.watcher
                     .watch(&path, RecursiveMode::NonRecursive)
-                    .map_err(|err| FsError::Message(format!("无法监视 {}: {err}", path.display())))?;
+                    .map_err(|err| {
+                        FsError::Message(format!("无法监视 {}: {err}", path.display()))
+                    })?;
                 self.watched.push(path);
             }
         }
@@ -107,12 +109,8 @@ fn watched_parent(path: &Path, watched: &[PathBuf]) -> Option<PathBuf> {
     if let Some(found) = watched.iter().find(|item| same_path(item, path)) {
         return Some(found.clone());
     }
-    path.parent().and_then(|parent| {
-        watched
-            .iter()
-            .find(|item| same_path(item, parent))
-            .cloned()
-    })
+    path.parent()
+        .and_then(|parent| watched.iter().find(|item| same_path(item, parent)).cloned())
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

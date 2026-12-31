@@ -78,7 +78,11 @@ mod platform {
             let base = base.imageWithSymbolConfiguration(&config)?;
             let size = base.size();
             let fit = (side / size.width.max(size.height)).min(1.0);
-            render(&base, side, NSSize::new(size.width * fit, size.height * fit))?
+            render(
+                &base,
+                side,
+                NSSize::new(size.width * fit, size.height * fit),
+            )?
         };
         for pixel in &mut image.pixels {
             let alpha = pixel.a();

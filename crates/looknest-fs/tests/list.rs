@@ -11,7 +11,11 @@ fn lists_files_and_directories() {
     fs::write(dir.path().join(".hidden"), b"secret").unwrap();
 
     let outcome = list_dir(dir.path()).unwrap();
-    let mut names: Vec<_> = outcome.entries.iter().map(|entry| entry.name.as_str()).collect();
+    let mut names: Vec<_> = outcome
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
     names.sort();
     assert_eq!(names, vec![".hidden", "folder", "notes.txt"]);
     assert_eq!(outcome.skipped, 0);
@@ -74,7 +78,10 @@ fn skips_unreadable_child_without_failing_parent() {
     let outcome = list_dir(dir.path()).unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 
-    assert!(outcome.entries.iter().any(|entry| entry.name == "visible.txt"));
+    assert!(outcome
+        .entries
+        .iter()
+        .any(|entry| entry.name == "visible.txt"));
     assert!(outcome.entries.iter().any(|entry| entry.name == "locked"));
 }
 

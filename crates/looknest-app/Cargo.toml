@@ -31,10 +31,18 @@ objc2-app-kit = { version = "0.2.2", default-features = false, features = [
     "NSGraphicsContext",
     "NSImage",
     "NSImageRep",
+    "NSPasteboard",
+    "NSPasteboardItem",
     "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.2.2", default-features = false, features = [
     "std",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSBundle",
     "NSGeometry",
+    "NSObject",
     "NSString",
+    "NSURL",
 ] }
