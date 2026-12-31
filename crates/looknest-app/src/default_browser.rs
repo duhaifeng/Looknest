@@ -300,7 +300,13 @@ exec "$REAL_OPEN" "${dirs[@]}"
         let block = format!(
             "{PATH_BEGIN}\ncase \":$PATH:\" in\n  *\":$HOME/.local/bin:\"*) ;;\n  *) export PATH=\"$HOME/.local/bin:$PATH\" ;;\nesac\n{PATH_END}\n"
         );
-        for name in [".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"] {
+        for name in [
+            ".zprofile",
+            ".zshrc",
+            ".bash_profile",
+            ".bashrc",
+            ".profile",
+        ] {
             let path = home_dir().join(name);
             if path.exists() || name == ".zprofile" {
                 append_block(&path, &block)?;
@@ -310,13 +316,19 @@ exec "$REAL_OPEN" "${dirs[@]}"
     }
 
     fn local_bin_already_on_path() -> bool {
-        [".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"]
-            .into_iter()
-            .any(|name| {
-                fs::read_to_string(home_dir().join(name))
-                    .map(|text| text.contains(".local/bin"))
-                    .unwrap_or(false)
-            })
+        [
+            ".zprofile",
+            ".zshrc",
+            ".bash_profile",
+            ".bashrc",
+            ".profile",
+        ]
+        .into_iter()
+        .any(|name| {
+            fs::read_to_string(home_dir().join(name))
+                .map(|text| text.contains(".local/bin"))
+                .unwrap_or(false)
+        })
     }
 
     fn append_block(path: &Path, block: &str) -> Result<(), String> {
@@ -332,7 +344,13 @@ exec "$REAL_OPEN" "${dirs[@]}"
     }
 
     fn remove_path_blocks() -> Result<(), String> {
-        for name in [".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"] {
+        for name in [
+            ".zprofile",
+            ".zshrc",
+            ".bash_profile",
+            ".bashrc",
+            ".profile",
+        ] {
             let path = home_dir().join(name);
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;

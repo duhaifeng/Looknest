@@ -48,12 +48,13 @@ impl Icons {
 #[cfg(target_os = "macos")]
 mod platform {
     use eframe::egui::ColorImage;
+    use objc2::rc::Retained;
     use objc2::ClassType;
     use objc2_app_kit::{
-        NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage,
-        NSImageSymbolConfiguration, NSWorkspace,
+        NSBitmapImageRep, NSBundleImageExtension, NSDeviceRGBColorSpace, NSGraphicsContext,
+        NSImage, NSImageSymbolConfiguration, NSWorkspace,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
     use std::path::Path;
 
     const SCALE: f64 = 2.0;
@@ -70,10 +71,9 @@ mod platform {
     pub fn symbol(name: &str, side: f64) -> Option<ColorImage> {
         // SAFETY: 同上。
         let mut image = unsafe {
-            let base = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(name),
-                None,
-            )?;
+            let name = NSString::from_str(name);
+            let base = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)
+                .or_else(|| private_symbol(&name))?;
             let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(14.0, 0.23);
             let base = base.imageWithSymbolConfiguration(&config)?;
             let size = base.size();
@@ -89,6 +89,12 @@ mod platform {
             *pixel = eframe::egui::Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha);
         }
         Some(image)
+    }
+
+    /// Finder 侧栏用到的个别符号（如 `appstore`）不在公开的 SF Symbols 里。
+    unsafe fn private_symbol(name: &NSString) -> Option<Retained<NSImage>> {
+        let path = NSString::from_str("/System/Library/CoreServices/CoreGlyphsPrivate.bundle");
+        NSBundle::bundleWithPath(&path)?.imageForResource(name)
     }
 
     unsafe fn render(image: &NSImage, side: f64, draw: NSSize) -> Option<ColorImage> {

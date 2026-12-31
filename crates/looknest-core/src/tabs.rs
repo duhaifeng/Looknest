@@ -62,6 +62,25 @@ impl TabSet {
         }
     }
 
+    /// 按保存的顺序恢复标签。路径为空时返回 `None`。
+    pub fn restore(paths: Vec<PathBuf>, active: usize) -> Option<Self> {
+        if paths.is_empty() {
+            return None;
+        }
+        let tabs: Vec<Tab> = paths
+            .into_iter()
+            .enumerate()
+            .map(|(index, path)| Tab::new(TabId(index as u64 + 1), path))
+            .collect();
+        let active = active.min(tabs.len() - 1);
+        let next_id = tabs.len() as u64 + 1;
+        Some(Self {
+            tabs,
+            active,
+            next_id,
+        })
+    }
+
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
     }
@@ -201,5 +220,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut tabs = TabSet::new(dir.path().to_path_buf());
         assert_eq!(tabs.close_active(), CloseTabResult::CloseWindow);
+    }
+
+    #[test]
+    fn restore_keeps_tab_order_and_active_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("one");
+        let second = dir.path().join("two");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        let tabs = TabSet::restore(vec![first.clone(), second.clone()], 1).unwrap();
+        assert_eq!(tabs.tabs().len(), 2);
+        assert_eq!(tabs.active_index(), 1);
+        assert_eq!(tabs.tabs()[0].path(), fs::canonicalize(&first).unwrap());
+        assert_eq!(tabs.active().path(), fs::canonicalize(&second).unwrap());
+        assert!(TabSet::restore(Vec::new(), 0).is_none());
     }
 }

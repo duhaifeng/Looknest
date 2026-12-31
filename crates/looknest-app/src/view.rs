@@ -11,7 +11,7 @@ use eframe::egui::{
     Rect, Sense, Stroke, ViewportCommand,
 };
 use looknest_core::{SortDir, SortKey, TabId};
-use looknest_fs::{same_place, DirEntry};
+use looknest_fs::{is_app_bundle, relative_display, same_place, DirEntry};
 use std::path::PathBuf;
 
 const SIDEBAR_WIDTH: f32 = 180.0;
@@ -39,13 +39,38 @@ impl LooknestApp {
         self.finish_favorite_drag(ctx, actions);
         paint_drag_preview(ctx, p, &mut self.icons);
         self.settings_panel(ctx, p, actions);
+        self.drop_dialog(ctx, p, actions);
     }
 
     fn sidebar(&mut self, ctx: &egui::Context, p: Palette, actions: &mut Vec<Action>) {
         let current = self.tabs.active().path().to_path_buf();
         let places = self.places.clone();
-        let dragging_folders = DragAndDrop::has_payload_of_type::<FolderDrag>(ctx);
         let dragging_favorite = DragAndDrop::has_payload_of_type::<SidebarDrag>(ctx);
+        // 应用内拖动和从 Finder 拖入共用同一套投放提示。
+        let external: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .hovered_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        let dragged = DragAndDrop::payload::<FolderDrag>(ctx)
+            .map(|payload| payload.paths.clone())
+            .unwrap_or_else(|| external.clone());
+        let dragging_items = !dragged.is_empty();
+        let dragging_plain_folders = dragged
+            .iter()
+            .any(|path| path.is_dir() && !is_app_bundle(path));
+        let pointer = if external.is_empty() {
+            ctx.input(|input| input.pointer.interact_pos())
+        } else {
+            // 外部拖动没有鼠标事件，需要持续重绘才能跟上高亮。
+            ctx.request_repaint();
+            (self.external_pointer)(ctx)
+        };
+        let hover_place = pointer.and_then(|pos| self.sidebar_item_at(pos));
+        let over_favorites = pointer.is_some_and(|pos| self.favorites_rect.contains(pos));
         self.favorite_drop_index = None;
         egui::SidePanel::left("sidebar")
             .resizable(false)
@@ -63,8 +88,10 @@ impl LooknestApp {
                 let drop_rect =
                     Rect::from_min_max(pos2(full.left(), full.top() + TOOLBAR_HEIGHT), full.max);
                 self.favorites_rect = drop_rect;
-                let drop = ui.interact(drop_rect, Id::new("favorites-drop"), Sense::hover());
-                if (dragging_folders || dragging_favorite) && drop.contains_pointer() {
+                if (dragging_plain_folders || dragging_favorite)
+                    && over_favorites
+                    && hover_place.is_none()
+                {
                     ui.painter().rect_filled(drop_rect, 0.0, p.hover);
                 }
 
@@ -104,7 +131,18 @@ impl LooknestApp {
                                 Sense::click_and_drag(),
                             );
                             let selected = same_place(&place.path, &current);
-                            if selected {
+                            // 拖动期间 egui 不会把别的控件算作 hovered，按位置判断。
+                            let drop_target =
+                                dragging_items && pointer.is_some_and(|pos| rect.contains(pos));
+                            if drop_target {
+                                ui.painter().rect_filled(rect, 6.0, p.sidebar_selected);
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    6.0,
+                                    Stroke::new(2.0_f32, p.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else if selected {
                                 ui.painter().rect_filled(rect, 6.0, p.sidebar_selected);
                             } else if response.hovered() {
                                 ui.painter().rect_filled(rect, 6.0, p.hover);
@@ -153,8 +191,11 @@ impl LooknestApp {
                             y += 30.0;
                         }
 
-                        if (dragging_folders || dragging_favorite) && drop.contains_pointer() {
-                            if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
+                        let show_insert = over_favorites
+                            && (dragging_favorite
+                                || (dragging_plain_folders && hover_place.is_none()));
+                        if show_insert {
+                            if let Some(pos) = pointer {
                                 let index = favorite_drop_index(pos, &self.sidebar_item_rects);
                                 self.favorite_drop_index = Some(index);
                                 let line_y = favorite_drop_line_y(index, &self.sidebar_item_rects);
@@ -180,7 +221,26 @@ impl LooknestApp {
         let released = ctx.input(|input| input.pointer.any_released());
         if released {
             if let Some(pos) = pointer {
-                if self.favorites_rect.contains(pos) {
+                if let Some(dest) = self.sidebar_item_at(pos) {
+                    if DragAndDrop::has_payload_of_type::<FolderDrag>(ctx) {
+                        if let Some(payload) = DragAndDrop::take_payload::<FolderDrag>(ctx) {
+                            actions.push(Action::MoveInto {
+                                dest,
+                                paths: payload.paths.clone(),
+                            });
+                        }
+                    } else if DragAndDrop::has_payload_of_type::<SidebarDrag>(ctx) {
+                        let index = self
+                            .favorite_drop_index
+                            .unwrap_or_else(|| favorite_drop_index(pos, &self.sidebar_item_rects));
+                        if let Some(payload) = DragAndDrop::take_payload::<SidebarDrag>(ctx) {
+                            actions.push(Action::MoveFavorite {
+                                path: payload.path.clone(),
+                                index,
+                            });
+                        }
+                    }
+                } else if self.favorites_rect.contains(pos) {
                     let index = self
                         .favorite_drop_index
                         .unwrap_or_else(|| favorite_drop_index(pos, &self.sidebar_item_rects));
@@ -218,13 +278,28 @@ impl LooknestApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            if let Some(pos) = pointer.filter(|pos| self.favorites_rect.contains(*pos)) {
-                actions.push(Action::AddFavorites {
-                    paths: dropped,
-                    index: Some(favorite_drop_index(pos, &self.sidebar_item_rects)),
-                });
+            // egui 里的鼠标位置此时是拖动前的旧值或空值。
+            if let Some(pos) = (self.external_pointer)(ctx).or(pointer) {
+                if let Some(dest) = self.sidebar_item_at(pos) {
+                    actions.push(Action::MoveInto {
+                        dest,
+                        paths: dropped,
+                    });
+                } else if self.favorites_rect.contains(pos) {
+                    actions.push(Action::AddFavorites {
+                        paths: dropped,
+                        index: Some(favorite_drop_index(pos, &self.sidebar_item_rects)),
+                    });
+                }
             }
         }
+    }
+
+    fn sidebar_item_at(&self, pos: Pos2) -> Option<PathBuf> {
+        self.sidebar_item_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(pos))
+            .map(|(path, _)| path.clone())
     }
 
     fn toolbar(&mut self, ctx: &egui::Context, p: Palette, actions: &mut Vec<Action>) {
@@ -234,7 +309,19 @@ impl LooknestApp {
         let can_parent = tab.path().parent().is_some();
         let (show_hidden, sort_key, sort_dir) = (tab.show_hidden, tab.sort_key, tab.sort_dir);
         let path = tab.path().to_path_buf();
+        let tab_id = tab.id;
         let has_tabs = self.tabs.tabs().len() > 1;
+        let mut query = self
+            .views
+            .get(&tab_id)
+            .map(|view| view.search_query.clone())
+            .unwrap_or_default();
+        let query_before = query.clone();
+        let mut focus_search = self.focus_search;
+        let mut search_focused = self.search_focused;
+        let mut search_blur = self.search_blur;
+        #[cfg(test)]
+        let mut search_field_rect = self.search_rect;
         let icons = &mut self.icons;
 
         egui::TopBottomPanel::top("toolbar")
@@ -297,14 +384,33 @@ impl LooknestApp {
                     raised_surface(ui, p, terminal.union(plus));
                     raised_surface(ui, p, settings);
                 }
+                let search_right = sort_rect.left() - 10.0;
+                let search_width = 176.0_f32.min((search_right - parent.right() - 80.0).max(120.0));
+                let search_rect = Rect::from_center_size(
+                    pos2(search_right - search_width / 2.0, y),
+                    vec2(search_width, 28.0),
+                );
                 let x = parent.right() + 14.0;
                 label(
                     ui.painter(),
                     pos2(x, y),
-                    sort_rect.left() - 12.0 - x,
+                    search_rect.left() - 12.0 - x,
                     &title,
                     bold(16.0),
                     p.text,
+                );
+                draw_search_field(
+                    ui,
+                    icons,
+                    p,
+                    search_rect,
+                    &mut query,
+                    &mut focus_search,
+                    &mut search_focused,
+                    &mut search_blur,
+                    #[cfg(test)]
+                    &mut search_field_rect,
+                    actions,
                 );
 
                 if icon_button(
@@ -393,6 +499,16 @@ impl LooknestApp {
                     );
                 }
             });
+        self.focus_search = focus_search;
+        self.search_focused = search_focused;
+        self.search_blur = search_blur;
+        #[cfg(test)]
+        {
+            self.search_rect = search_field_rect;
+        }
+        if query != query_before {
+            actions.push(Action::SetSearch(query));
+        }
     }
 
     fn tab_bar(&mut self, ctx: &egui::Context, p: Palette, actions: &mut Vec<Action>) {
@@ -478,7 +594,10 @@ impl LooknestApp {
         let view = self.views.get(&tab.id);
         let count = view.map(|view| view.visible.len()).unwrap_or(0);
         let selected = tab.selection.len();
-        let mut summary = if view.is_some_and(|view| view.loading && count == 0) {
+        let searching = view.is_some_and(|view| view.search_active() && view.searching);
+        let mut summary = if searching && count == 0 {
+            i18n::t(i18n::Key::Searching).to_string()
+        } else if view.is_some_and(|view| view.loading && count == 0) {
             i18n::t(i18n::Key::Loading).to_string()
         } else if selected > 0 {
             i18n::selected_count(selected, count)
@@ -613,6 +732,9 @@ impl LooknestApp {
         let view = self.views.get(&tab.id);
         let entries: &[DirEntry] = view.map(|view| view.visible.as_slice()).unwrap_or_default();
         let error = view.and_then(|view| view.error.as_deref());
+        let search_active = view.is_some_and(crate::app::TabView::search_active);
+        let searching = view.is_some_and(|view| view.searching);
+        let root = tab.path().to_path_buf();
         let focused = ctx.input(|input| input.focused);
         let cut_paths = self.cut_paths.clone();
         let icons = &mut self.icons;
@@ -632,13 +754,18 @@ impl LooknestApp {
                 let columns = Columns::new(full);
                 columns.header(ui, icons, p, tab.sort_key, tab.sort_dir, actions);
 
+                if search_active && entries.is_empty() {
+                    empty_search_state(ui, icons, p, searching);
+                    return;
+                }
+
                 let body =
                     Rect::from_min_max(pos2(full.left(), full.top() + HEADER_HEIGHT), full.max);
                 let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
                 body_ui.set_clip_rect(body);
                 egui::ScrollArea::vertical()
-                    // 每个标签、每个目录各记各的滚动位置。
-                    .id_salt((tab.id.0, tab.path()))
+                    // 每个标签、每个目录、每次搜索各记各的滚动位置。
+                    .id_salt((tab.id.0, tab.path(), search_active))
                     .auto_shrink([false, false])
                     .show_viewport(&mut body_ui, |ui, viewport| {
                         let height = entries.len() as f32 * ROW_HEIGHT + LIST_PADDING * 2.0;
@@ -717,12 +844,18 @@ impl LooknestApp {
                                 };
                                 ui.painter().rect_filled(rect, 5.0, fill);
                             }
+                            let display_name = if search_active {
+                                relative_display(&root, &entry.path)
+                            } else {
+                                entry.name.clone()
+                            };
                             columns.row(
                                 ui,
                                 icons,
                                 p,
                                 rect,
                                 entry,
+                                &display_name,
                                 selected && focused,
                                 cut_paths.contains(&entry.path),
                             );
@@ -739,14 +872,14 @@ impl LooknestApp {
                                 actions.push(Action::Open(entry.clone()));
                             }
                             if response.drag_started() {
-                                let folders = folders_for_drag(
+                                let items = items_for_drag(
                                     entry,
                                     selected,
                                     tab.selection.len(),
                                     entries,
                                     |path| tab.selection.is_selected(path),
                                 );
-                                if !folders.is_empty() {
+                                if !items.is_empty() {
                                     if !selected {
                                         actions.push(Action::Click {
                                             index,
@@ -754,15 +887,11 @@ impl LooknestApp {
                                             shift: false,
                                         });
                                     }
-                                    let label = if folders.len() == 1 {
-                                        folders[0].1.clone()
-                                    } else {
-                                        i18n::folders_count(folders.len())
-                                    };
+                                    let label = drag_label(&items);
                                     DragAndDrop::set_payload(
                                         ui.ctx(),
                                         FolderDrag {
-                                            paths: folders
+                                            paths: items
                                                 .into_iter()
                                                 .map(|(path, _)| path)
                                                 .collect(),
@@ -800,6 +929,14 @@ impl LooknestApp {
                                 }
                                 if ui.button(i18n::t(i18n::Key::OpenInTerminal)).clicked() {
                                     actions.push(Action::Terminal(entry.path.clone()));
+                                    ui.close_menu();
+                                }
+                                if search_active
+                                    && ui
+                                        .button(i18n::t(i18n::Key::ShowInEnclosingFolder))
+                                        .clicked()
+                                {
+                                    actions.push(Action::Reveal(entry.path.clone()));
                                     ui.close_menu();
                                 }
                                 if ui.button(i18n::t(i18n::Key::GetInfo)).clicked() {
@@ -940,6 +1077,7 @@ impl Columns {
         p: Palette,
         rect: Rect,
         entry: &DirEntry,
+        display_name: &str,
         highlighted: bool,
         cut: bool,
     ) {
@@ -960,7 +1098,7 @@ impl Columns {
             ui.painter(),
             pos2(rect.left() + 32.0, y),
             self.date_x - rect.left() - 44.0,
-            &entry.name,
+            display_name,
             regular(13.0),
             name_color,
         );
@@ -980,6 +1118,109 @@ impl Columns {
             detail_color,
         );
     }
+}
+
+fn draw_search_field(
+    ui: &mut egui::Ui,
+    icons: &mut Icons,
+    p: Palette,
+    rect: Rect,
+    query: &mut String,
+    focus_search: &mut bool,
+    search_focused: &mut bool,
+    search_blur: &mut bool,
+    #[cfg(test)] search_rect: &mut Rect,
+    actions: &mut Vec<Action>,
+) {
+    #[cfg(test)]
+    {
+        *search_rect = rect;
+    }
+    ui.painter().rect(
+        rect,
+        8.0,
+        p.raised,
+        Stroke::new(1.0_f32, p.hairline),
+        egui::StrokeKind::Inside,
+    );
+    paint_symbol(
+        ui,
+        icons,
+        "magnifyingglass",
+        pos2(rect.left() + 14.0, rect.center().y),
+        14.0,
+        p.secondary,
+    );
+    let clear =
+        Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(16.0, 16.0));
+    let text_rect = Rect::from_min_max(
+        pos2(rect.left() + 26.0, rect.top() + 3.0),
+        pos2(
+            if query.is_empty() {
+                rect.right() - 8.0
+            } else {
+                clear.left() - 2.0
+            },
+            rect.bottom() - 3.0,
+        ),
+    );
+    let mut field = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
+    let response = field.add(
+        egui::TextEdit::singleline(query)
+            .id(Id::new("search-edit"))
+            .font(regular(12.5))
+            .hint_text(i18n::t(i18n::Key::Search))
+            .desired_width(text_rect.width())
+            .frame(false),
+    );
+    if *focus_search {
+        response.request_focus();
+        *focus_search = false;
+    }
+    if *search_blur {
+        response.surrender_focus();
+        *search_blur = false;
+    }
+    *search_focused = response.has_focus();
+    if !query.is_empty() {
+        let button = ui.interact(clear, Id::new("search-clear"), Sense::click());
+        if button.hovered() {
+            ui.painter().circle_filled(clear.center(), 8.0, p.hover);
+        }
+        paint_symbol(ui, icons, "xmark", clear.center(), 10.0, p.secondary);
+        if button.clicked() {
+            actions.push(Action::ClearSearch);
+        }
+    }
+    response.on_hover_text(i18n::t(i18n::Key::SearchHint));
+}
+
+fn empty_search_state(ui: &mut egui::Ui, icons: &mut Icons, p: Palette, searching: bool) {
+    let body = Rect::from_min_max(
+        pos2(ui.max_rect().left(), ui.max_rect().top() + HEADER_HEIGHT),
+        ui.max_rect().max,
+    );
+    let center = body.center();
+    let (symbol, title) = if searching {
+        ("magnifyingglass", i18n::t(i18n::Key::Searching))
+    } else {
+        ("magnifyingglass", i18n::t(i18n::Key::NoSearchResults))
+    };
+    paint_symbol(
+        ui,
+        icons,
+        symbol,
+        center - vec2(0.0, 18.0),
+        36.0,
+        p.tertiary,
+    );
+    ui.painter().text(
+        center + vec2(0.0, 16.0),
+        Align2::CENTER_CENTER,
+        title,
+        bold(14.0),
+        p.secondary,
+    );
 }
 
 fn error_state(ui: &mut egui::Ui, icons: &mut Icons, p: Palette, error: &str) {
@@ -1054,7 +1295,7 @@ struct SidebarDrag {
     label: String,
 }
 
-fn folders_for_drag(
+fn items_for_drag(
     entry: &DirEntry,
     selected: bool,
     selection_len: usize,
@@ -1064,13 +1305,25 @@ fn folders_for_drag(
     if selected && selection_len > 1 {
         entries
             .iter()
-            .filter(|item| item.is_dir() && is_selected(&item.path))
+            .filter(|item| is_selected(&item.path))
             .map(|item| (item.path.clone(), item.name.clone()))
             .collect()
-    } else if entry.is_dir() {
-        vec![(entry.path.clone(), entry.name.clone())]
     } else {
-        Vec::new()
+        vec![(entry.path.clone(), entry.name.clone())]
+    }
+}
+
+fn drag_label(items: &[(PathBuf, String)]) -> String {
+    if items.len() == 1 {
+        return items[0].1.clone();
+    }
+    if items
+        .iter()
+        .all(|(path, _)| path.is_dir() && !is_app_bundle(path))
+    {
+        i18n::folders_count(items.len())
+    } else {
+        i18n::items_count(items.len())
     }
 }
 
@@ -1082,19 +1335,20 @@ fn paint_place_icon(
     p: Palette,
 ) {
     let center = pos2(rect.left() + 17.0, rect.center().y);
-    let symbol = match place.id.as_str() {
-        "home" => Some("house"),
-        "desktop" => Some("menubar.dock.rectangle"),
-        "documents" => Some("doc"),
-        "downloads" => Some("arrow.down.circle"),
-        _ => None,
+    // 和 Finder 侧栏同一组单色图标。
+    let mut symbol = match place.id.as_str() {
+        "home" => "house",
+        "applications" => "appstore",
+        "desktop" => "menubar.dock.rectangle",
+        "documents" => "doc",
+        "downloads" => "arrow.down.circle",
+        _ => "folder",
     };
-    if let Some(symbol) = symbol {
-        paint_symbol(ui, icons, symbol, center, SYMBOL_BOX, p.accent);
-    } else {
-        let icon = Rect::from_center_size(center, vec2(16.0, 16.0));
-        paint_file_icon(ui, icons, &place.path, true, icon, Color32::WHITE);
+    // `appstore` 是系统私有符号，取不到时退回普通文件夹。
+    if icons.symbol(ui.ctx(), symbol).is_none() {
+        symbol = "folder";
     }
+    paint_symbol(ui, icons, symbol, center, SYMBOL_BOX, p.accent);
 }
 
 fn paint_drag_preview(ctx: &egui::Context, p: Palette, icons: &mut Icons) {
@@ -1102,7 +1356,13 @@ fn paint_drag_preview(ctx: &egui::Context, p: Palette, icons: &mut Icons) {
         return;
     };
     let preview = DragAndDrop::payload::<FolderDrag>(ctx)
-        .map(|payload| (payload.paths.first().cloned(), payload.label.clone(), true))
+        .map(|payload| {
+            let path = payload.paths.first().cloned();
+            let is_dir = path
+                .as_ref()
+                .is_some_and(|path| path.is_dir() && !is_app_bundle(path));
+            (path, payload.label.clone(), is_dir)
+        })
         .or_else(|| {
             DragAndDrop::payload::<SidebarDrag>(ctx)
                 .map(|payload| (Some(payload.path.clone()), payload.label.clone(), true))

@@ -1,4 +1,4 @@
-//! 用户设置：主题和是否作为默认文件浏览器。保存在应用配置目录。
+//! 用户设置：主题、是否作为默认文件浏览器、启动时是否恢复上次会话。保存在应用配置目录。
 
 use eframe::egui::{self, ThemePreference};
 use looknest_fs::config_dir;
@@ -44,6 +44,8 @@ impl ThemeChoice {
 pub struct Settings {
     pub theme: ThemeChoice,
     pub default_browser: bool,
+    /// 启动时恢复上次打开的标签页和目录。
+    pub restore_session: bool,
     /// 打开默认文件浏览器之前，系统原来的文件夹打开方式。关掉时还回去。
     pub previous_folder_handler: Option<String>,
 }
@@ -75,6 +77,9 @@ impl Settings {
                 "default_browser" => {
                     settings.default_browser = matches!(value.trim(), "1" | "true" | "yes");
                 }
+                "restore_session" => {
+                    settings.restore_session = matches!(value.trim(), "1" | "true" | "yes");
+                }
                 "previous_folder_handler" => {
                     let value = value.trim();
                     if !value.is_empty() {
@@ -96,9 +101,10 @@ impl Settings {
             fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         let mut text = format!(
-            "theme={}\ndefault_browser={}\n",
+            "theme={}\ndefault_browser={}\nrestore_session={}\n",
             self.theme.as_str(),
-            if self.default_browser { "1" } else { "0" }
+            if self.default_browser { "1" } else { "0" },
+            if self.restore_session { "1" } else { "0" }
         );
         if let Some(handler) = &self.previous_folder_handler {
             text.push_str("previous_folder_handler=");
@@ -124,6 +130,7 @@ mod tests {
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, ThemeChoice::System);
         assert!(!settings.default_browser);
+        assert!(!settings.restore_session);
     }
 
     #[test]
@@ -133,6 +140,7 @@ mod tests {
         let saved = Settings {
             theme: ThemeChoice::Dark,
             default_browser: true,
+            restore_session: true,
             previous_folder_handler: Some("org.gnome.Nautilus.desktop".into()),
         };
         saved.save_to(&file).unwrap();

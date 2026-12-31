@@ -1,6 +1,8 @@
 mod app;
 mod clipboard;
 mod default_browser;
+mod drag_pointer;
+mod drop_dialog;
 mod format;
 mod i18n;
 mod icons;
@@ -8,9 +10,11 @@ mod ipc;
 #[cfg(target_os = "macos")]
 mod menu;
 mod open_events;
+mod session;
 mod settings;
 mod settings_view;
 mod theme;
+mod undo;
 mod view;
 
 use app::LooknestApp;
@@ -20,7 +24,8 @@ use looknest_fs::{expand_user_path, home_dir};
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
-    let start = start_path();
+    let explicit = explicit_start();
+    let start = explicit.clone().unwrap_or_else(home_dir);
     if ipc::try_send_to_running(&start) {
         return Ok(());
     }
@@ -48,6 +53,12 @@ fn main() -> eframe::Result {
         let _ = default_browser::set_enabled(true, settings.previous_folder_handler.as_deref());
     }
     let open_rx = open_events::start();
+    // 指定了路径时按该路径打开；否则在开启恢复时用上次的标签和目录。
+    let restored = if settings.restore_session && explicit.is_none() {
+        session::Session::load()
+    } else {
+        None
+    };
     eframe::run_native(
         "Looknest",
         options,
@@ -55,7 +66,7 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             settings.theme.apply(&cc.egui_ctx);
             #[allow(unused_mut)]
-            let mut app = LooknestApp::new(start, ipc_rx, Some(open_rx), settings);
+            let mut app = LooknestApp::new(start, ipc_rx, Some(open_rx), settings, restored);
             #[cfg(target_os = "macos")]
             app.install_menu(&cc.egui_ctx);
             Ok(Box::new(app))
@@ -63,10 +74,8 @@ fn main() -> eframe::Result {
     )
 }
 
-fn start_path() -> PathBuf {
-    let raw = std::env::args()
-        .nth(1)
-        .map(|arg| expand_user_path(&arg))
-        .unwrap_or_else(home_dir);
-    resolve_open_target(&raw).unwrap_or_else(|_| home_dir())
+fn explicit_start() -> Option<PathBuf> {
+    let arg = std::env::args().nth(1)?;
+    let raw = expand_user_path(&arg);
+    Some(resolve_open_target(&raw).unwrap_or_else(|_| home_dir()))
 }

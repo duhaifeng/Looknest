@@ -1,4 +1,4 @@
-//! 设置弹窗：主题预览卡片和默认文件浏览器开关。
+//! 设置弹窗：主题预览卡片、恢复会话和默认文件浏览器开关。
 
 use crate::app::{Action, LooknestApp};
 use crate::i18n;
@@ -32,11 +32,13 @@ impl LooknestApp {
                 color: Color32::from_black_alpha(80),
             });
         let response = egui::Modal::new(Id::new("settings-modal"))
-            .backdrop_color(Color32::from_black_alpha(if ctx.style().visuals.dark_mode {
-                120
-            } else {
-                60
-            }))
+            .backdrop_color(Color32::from_black_alpha(
+                if ctx.style().visuals.dark_mode {
+                    120
+                } else {
+                    60
+                },
+            ))
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_width(WIDTH);
@@ -46,6 +48,8 @@ impl LooknestApp {
                 self.theme_tiles(ui, p, actions);
                 ui.add_space(20.0);
                 section_title(ui, p, i18n::t(i18n::Key::General));
+                self.restore_session_card(ui, p, actions);
+                ui.add_space(10.0);
                 self.default_browser_card(ui, p, actions);
                 ui.add_space(PADDING);
             });
@@ -82,7 +86,8 @@ impl LooknestApp {
                 ThemeChoice::Dark => paint_preview(painter, preview, palette(true)),
                 ThemeChoice::System => {
                     paint_preview(painter, preview, palette(false));
-                    let right = Rect::from_min_max(pos2(preview.center().x, preview.top()), preview.max);
+                    let right =
+                        Rect::from_min_max(pos2(preview.center().x, preview.top()), preview.max);
                     paint_preview(&painter.with_clip_rect(right), preview, palette(true));
                 }
             }
@@ -114,52 +119,50 @@ impl LooknestApp {
         }
     }
 
+    fn restore_session_card(&self, ui: &mut egui::Ui, p: Palette, actions: &mut Vec<Action>) {
+        let enabled = self.settings.restore_session;
+        if setting_card(
+            ui,
+            p,
+            i18n::t(i18n::Key::RestoreSession),
+            i18n::t(i18n::Key::RestoreSessionHint),
+            "restore-session-toggle",
+            enabled,
+            true,
+        ) {
+            actions.push(Action::SetRestoreSession(!enabled));
+        }
+    }
+
     fn default_browser_card(&self, ui: &mut egui::Ui, p: Palette, actions: &mut Vec<Action>) {
-        const INSET: f32 = 14.0;
         let enabled = self.settings.default_browser;
         let available = enabled || !crate::default_browser::needs_app_bundle();
-        let text_width = WIDTH - PADDING * 2.0 - INSET * 3.0 - SWITCH.x;
-        let title = ui.painter().layout(
-            i18n::t(i18n::Key::DefaultBrowser).to_owned(),
-            regular(13.0),
-            p.text,
-            text_width,
-        );
-        let hint = ui.painter().layout(
-            i18n::t(i18n::Key::DefaultBrowserHint).to_owned(),
-            regular(11.5),
-            p.secondary,
-            text_width,
-        );
-        let height = INSET * 2.0 + title.size().y + 4.0 + hint.size().y;
-        let (row, _) = ui.allocate_exact_size(vec2(WIDTH, height), Sense::hover());
-        let card = row.shrink2(vec2(PADDING, 0.0));
-        ui.painter().rect(
-            card,
-            CornerRadius::same(10),
-            p.content,
-            Stroke::new(1.0_f32, p.hairline),
-            StrokeKind::Inside,
-        );
-        let origin = card.min + vec2(INSET, INSET);
-        let hint_pos = origin + vec2(0.0, title.size().y + 4.0);
-        ui.painter().galley(origin, title, p.text);
-        ui.painter().galley(hint_pos, hint, p.secondary);
-
-        let switch = Rect::from_center_size(
-            pos2(card.right() - INSET - SWITCH.x / 2.0, card.center().y),
-            SWITCH,
-        );
-        if toggle(ui, p, switch, enabled, available) {
+        if setting_card(
+            ui,
+            p,
+            i18n::t(i18n::Key::DefaultBrowser),
+            i18n::t(i18n::Key::DefaultBrowserHint),
+            "default-browser-toggle",
+            enabled,
+            available,
+        ) {
             actions.push(Action::SetDefaultBrowser(!enabled));
         }
 
         if let Some(error) = &self.settings_error {
             footnote(ui, error, Color32::from_rgb(235, 87, 87));
         } else if !available {
-            footnote(ui, i18n::t(i18n::Key::DefaultBrowserNeedsBundle), p.secondary);
+            footnote(
+                ui,
+                i18n::t(i18n::Key::DefaultBrowserNeedsBundle),
+                p.secondary,
+            );
         } else if enabled {
-            footnote(ui, i18n::t(i18n::Key::DefaultBrowserRestartHint), p.secondary);
+            footnote(
+                ui,
+                i18n::t(i18n::Key::DefaultBrowserRestartHint),
+                p.secondary,
+            );
         }
     }
 }
@@ -178,12 +181,15 @@ fn header(ui: &mut egui::Ui, p: Palette, actions: &mut Vec<Action>) {
         vec2(22.0, 22.0),
     );
     let response = ui.interact(close, Id::new("settings-close"), Sense::click());
-    response.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, true, i18n::t(i18n::Key::Close))
-    });
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, i18n::t(i18n::Key::Close)));
     let painter = ui.painter();
     let strength = if response.hovered() { 0.18 } else { 0.08 };
-    painter.circle_filled(close.center(), 11.0, p.toolbar.lerp_to_gamma(p.text, strength));
+    painter.circle_filled(
+        close.center(),
+        11.0,
+        p.toolbar.lerp_to_gamma(p.text, strength),
+    );
     let stroke = Stroke::new(1.5_f32, p.secondary);
     for (dx, dy) in [(3.5, 3.5), (3.5, -3.5)] {
         painter.line_segment(
@@ -207,6 +213,45 @@ fn section_title(ui: &mut egui::Ui, p: Palette, text: &str) {
     );
 }
 
+fn setting_card(
+    ui: &mut egui::Ui,
+    p: Palette,
+    title_text: &str,
+    hint_text: &str,
+    toggle_id: &str,
+    on: bool,
+    enabled: bool,
+) -> bool {
+    const INSET: f32 = 14.0;
+    let text_width = WIDTH - PADDING * 2.0 - INSET * 3.0 - SWITCH.x;
+    let title = ui
+        .painter()
+        .layout(title_text.to_owned(), regular(13.0), p.text, text_width);
+    let hint = ui
+        .painter()
+        .layout(hint_text.to_owned(), regular(11.5), p.secondary, text_width);
+    let height = INSET * 2.0 + title.size().y + 4.0 + hint.size().y;
+    let (row, _) = ui.allocate_exact_size(vec2(WIDTH, height), Sense::hover());
+    let card = row.shrink2(vec2(PADDING, 0.0));
+    ui.painter().rect(
+        card,
+        CornerRadius::same(10),
+        p.content,
+        Stroke::new(1.0_f32, p.hairline),
+        StrokeKind::Inside,
+    );
+    let origin = card.min + vec2(INSET, INSET);
+    let hint_pos = origin + vec2(0.0, title.size().y + 4.0);
+    ui.painter().galley(origin, title, p.text);
+    ui.painter().galley(hint_pos, hint, p.secondary);
+
+    let switch = Rect::from_center_size(
+        pos2(card.right() - INSET - SWITCH.x / 2.0, card.center().y),
+        SWITCH,
+    );
+    toggle(ui, p, switch, toggle_id, title_text, on, enabled)
+}
+
 fn footnote(ui: &mut egui::Ui, text: &str, color: Color32) {
     let galley = ui.painter().layout(
         text.to_owned(),
@@ -220,22 +265,23 @@ fn footnote(ui: &mut egui::Ui, text: &str, color: Color32) {
 }
 
 /// macOS 风格的开关。返回是否被点击。
-fn toggle(ui: &mut egui::Ui, p: Palette, rect: Rect, on: bool, enabled: bool) -> bool {
-    let id = Id::new("default-browser-toggle");
+fn toggle(
+    ui: &mut egui::Ui,
+    p: Palette,
+    rect: Rect,
+    toggle_id: &str,
+    label: &str,
+    on: bool,
+    enabled: bool,
+) -> bool {
+    let id = Id::new(toggle_id);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
     let response = ui.interact(rect, id, sense);
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            WidgetType::Checkbox,
-            enabled,
-            on,
-            i18n::t(i18n::Key::DefaultBrowser),
-        )
-    });
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, on, label));
     let progress = ui.ctx().animate_bool_with_time(id, on, 0.15);
     let off = p.content.lerp_to_gamma(p.text, 0.22);
     let mut track = off.lerp_to_gamma(p.accent, progress);

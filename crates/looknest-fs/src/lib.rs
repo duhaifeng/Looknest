@@ -3,16 +3,21 @@ mod list;
 mod open;
 mod ops;
 mod places;
+mod search;
 mod watch;
 
 pub use info::{file_info, FileInfo};
 pub use list::{list_dir, DirEntry, EntryKind, ListOutcome};
 pub use open::{open_in_terminal, open_path, show_finder_info, terminal_directory};
-pub use ops::{paste_into, trash_paths};
-pub use places::{
-    config_dir, expand_user_path, home_dir, load_favorites, place_for_path, same_place,
-    save_favorites, sidebar_places, Place,
+pub use ops::{
+    conflicting, copy_item, drop_into, move_item, paste_into, restore_trashed, trash_path,
+    trash_paths, Conflict, Transfer,
 };
+pub use places::{
+    applications_dir, config_dir, expand_user_path, home_dir, is_app_bundle, load_favorites,
+    place_for_path, same_place, save_favorites, sidebar_places, Place,
+};
+pub use search::{relative_display, search_dir, SearchStats, SEARCH_LIMIT};
 pub use watch::DirWatcher;
 
 use std::path::PathBuf;

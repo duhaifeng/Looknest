@@ -57,7 +57,7 @@ pub fn list_dir(path: &Path) -> Result<ListOutcome, FsError> {
     Ok(outcome)
 }
 
-fn read_entry(path: &Path) -> Result<DirEntry, std::io::Error> {
+pub(crate) fn read_entry(path: &Path) -> Result<DirEntry, std::io::Error> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

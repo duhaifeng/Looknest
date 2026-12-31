@@ -17,14 +17,44 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+pub fn applications_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("/Applications")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        home_dir().join("Applications")
+    }
+}
+
+/// macOS 应用包：目录且扩展名为 `.app`。
+pub fn is_app_bundle(path: &Path) -> bool {
+    path.is_dir()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+}
+
 pub fn sidebar_places() -> Vec<Place> {
     let home = home_dir();
-    vec![
-        builtin("home", "家目录", home.clone()),
+    let mut places = vec![builtin("home", "家目录", home.clone())];
+    if let Some(apps) = applications_place() {
+        places.push(apps);
+    }
+    places.extend([
         builtin("desktop", "桌面", home.join("Desktop")),
         builtin("documents", "文稿", home.join("Documents")),
         builtin("downloads", "下载", home.join("Downloads")),
-    ]
+    ]);
+    places
+}
+
+fn applications_place() -> Option<Place> {
+    let path = applications_dir();
+    path.is_dir()
+        .then(|| builtin("applications", "应用程序", path))
 }
 
 pub fn expand_user_path(input: &str) -> PathBuf {
@@ -74,7 +104,89 @@ pub fn favorites_file() -> PathBuf {
 
 /// 没有保存过时返回内置收藏；保存过空列表则侧栏为空。
 pub fn load_favorites() -> Vec<Place> {
-    load_favorites_from(&favorites_file())
+    let path = favorites_file();
+    let mut places = load_favorites_from(&path);
+    migrate_applications_favorite(&path, &mut places);
+    places
+}
+
+/// 旧收藏没有「应用程序」时补上一次；之后用户仍可把它移出侧栏。
+fn migrate_applications_favorite(favorites_path: &Path, places: &mut Vec<Place>) {
+    migrate_once(
+        favorites_path,
+        places,
+        "favorites-applications",
+        insert_applications_favorite,
+    );
+    migrate_once(
+        favorites_path,
+        places,
+        "favorites-applications-order",
+        place_applications_above_desktop,
+    );
+}
+
+fn migrate_once(
+    favorites_path: &Path,
+    places: &mut Vec<Place>,
+    marker_name: &str,
+    migrate: fn(&mut Vec<Place>) -> bool,
+) {
+    let marker = config_dir().join(marker_name);
+    if marker.exists() {
+        return;
+    }
+    if favorites_path.exists() && migrate(places) {
+        let _ = save_favorites(places);
+    }
+    let _ = fs::create_dir_all(config_dir());
+    let _ = fs::write(&marker, b"1");
+}
+
+fn insert_applications_favorite(places: &mut Vec<Place>) -> bool {
+    if places.is_empty() {
+        return false;
+    }
+    let Some(apps) = applications_place() else {
+        return false;
+    };
+    if places
+        .iter()
+        .any(|place| place.id == "applications" || same_place(&place.path, &apps.path))
+    {
+        return false;
+    }
+    places.insert(applications_insert_index(places), apps);
+    true
+}
+
+fn place_applications_above_desktop(places: &mut Vec<Place>) -> bool {
+    let Some(from) = places.iter().position(|place| {
+        place.id == "applications" || same_place(&place.path, &applications_dir())
+    }) else {
+        return false;
+    };
+    let to = applications_insert_index(places);
+    if from == to || from + 1 == to {
+        return false;
+    }
+    let place = places.remove(from);
+    let to = if from < to { to - 1 } else { to };
+    places.insert(to, place);
+    true
+}
+
+fn applications_insert_index(places: &[Place]) -> usize {
+    places
+        .iter()
+        .position(|place| place.id == "desktop")
+        .or_else(|| {
+            places
+                .iter()
+                .position(|place| place.id == "home")
+                .map(|index| index + 1)
+        })
+        .unwrap_or(0)
 }
 
 pub fn load_favorites_from(path: &Path) -> Vec<Place> {
@@ -173,5 +285,73 @@ mod tests {
         let file = dir.path().join("favorites");
         save_favorites_to(&file, &[]).unwrap();
         assert!(load_favorites_from(&file).is_empty());
+    }
+
+    #[test]
+    fn default_sidebar_includes_applications_when_present() {
+        let places = sidebar_places();
+        if applications_dir().is_dir() {
+            let apps = places
+                .iter()
+                .position(|place| place.id == "applications")
+                .unwrap();
+            let desktop = places
+                .iter()
+                .position(|place| place.id == "desktop")
+                .unwrap();
+            assert_eq!(places[apps].path, applications_dir());
+            assert_eq!(apps + 1, desktop);
+        }
+    }
+
+    #[test]
+    fn missing_applications_is_inserted_above_desktop() {
+        if applications_place().is_none() {
+            return;
+        }
+        let mut places = vec![
+            sidebar_places()[0].clone(),
+            sidebar_places()
+                .iter()
+                .find(|place| place.id == "desktop")
+                .unwrap()
+                .clone(),
+        ];
+        assert!(insert_applications_favorite(&mut places));
+        assert_eq!(places[1].id, "applications");
+        assert_eq!(places[2].id, "desktop");
+        assert!(!insert_applications_favorite(&mut places));
+    }
+
+    #[test]
+    fn existing_applications_moves_above_desktop() {
+        if applications_place().is_none() {
+            return;
+        }
+        let mut places = vec![
+            sidebar_places()[0].clone(),
+            sidebar_places()
+                .iter()
+                .find(|place| place.id == "desktop")
+                .unwrap()
+                .clone(),
+            applications_place().unwrap(),
+        ];
+        assert!(place_applications_above_desktop(&mut places));
+        assert_eq!(places[1].id, "applications");
+        assert_eq!(places[2].id, "desktop");
+        assert!(!place_applications_above_desktop(&mut places));
+    }
+
+    #[test]
+    fn app_bundle_is_a_directory_with_app_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Demo.app");
+        fs::create_dir(&app).unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("notes.app"), b"not a bundle").unwrap();
+        assert!(is_app_bundle(&app));
+        assert!(!is_app_bundle(&dir.path().join("folder")));
+        assert!(!is_app_bundle(&dir.path().join("notes.app")));
     }
 }

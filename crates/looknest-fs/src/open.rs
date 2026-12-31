@@ -29,9 +29,7 @@ pub fn show_finder_info(paths: &[PathBuf]) -> Result<(), FsError> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        return Err(FsError::Message(
-            "当前系统无法打开 Finder 简介".to_string(),
-        ));
+        return Err(FsError::Message("当前系统无法打开 Finder 简介".to_string()));
     }
     #[cfg(target_os = "macos")]
     {
@@ -62,10 +60,7 @@ pub fn show_finder_info(paths: &[PathBuf]) -> Result<(), FsError> {
             Ok(())
         } else {
             let detail = String::from_utf8_lossy(&output.stderr);
-            Err(FsError::Message(format!(
-                "无法打开简介: {}",
-                detail.trim()
-            )))
+            Err(FsError::Message(format!("无法打开简介: {}", detail.trim())))
         }
     }
 }

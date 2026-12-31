@@ -66,12 +66,10 @@ pub fn group_reveal(paths: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{emit, OpenRequest};
+    use objc2::rc::Allocated;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
-    use objc2::rc::Allocated;
-    use objc2::{
-        declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass,
-    };
+    use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
     use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSString};
     use std::path::PathBuf;
     use std::sync::OnceLock;

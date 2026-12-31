@@ -10,6 +10,8 @@ use std::sync::mpsc::{self, Receiver};
 
 pub struct NativeMenu {
     _menu: Menu,
+    undo: MenuItem,
+    redo: MenuItem,
     rx: Receiver<String>,
 }
 
@@ -77,10 +79,21 @@ impl NativeMenu {
                 ),
             ],
         )?;
+        let undo = item("undo", i18n::t(i18n::Key::Undo), Some((CMD, Code::KeyZ)));
+        let redo = item(
+            "redo",
+            i18n::t(i18n::Key::Redo),
+            Some((shift_cmd, Code::KeyZ)),
+        );
+        undo.set_enabled(false);
+        redo.set_enabled(false);
         let edit = Submenu::with_items(
             i18n::t(i18n::Key::EditMenu),
             true,
             &[
+                &undo,
+                &redo,
+                &separator(),
                 &item("cut", i18n::t(i18n::Key::Cut), Some((CMD, Code::KeyX))),
                 &item("copy", i18n::t(i18n::Key::Copy), Some((CMD, Code::KeyC))),
                 &item("paste", i18n::t(i18n::Key::Paste), Some((CMD, Code::KeyV))),
@@ -110,6 +123,8 @@ impl NativeMenu {
                 &item("sort-name", i18n::t(i18n::Key::SortByName), None),
                 &item("sort-modified", i18n::t(i18n::Key::SortByModified), None),
                 &item("sort-size", i18n::t(i18n::Key::SortBySize), None),
+                &separator(),
+                &item("find", i18n::t(i18n::Key::Search), Some((CMD, Code::KeyF))),
             ],
         )?;
         let go = Submenu::with_items(
@@ -136,6 +151,11 @@ impl NativeMenu {
                     "place-home",
                     i18n::t(i18n::Key::Home),
                     Some((shift_cmd, Code::KeyH)),
+                ),
+                &item(
+                    "place-applications",
+                    i18n::t(i18n::Key::Applications),
+                    Some((shift_cmd, Code::KeyA)),
                 ),
                 &item(
                     "place-desktop",
@@ -170,7 +190,21 @@ impl NativeMenu {
             let _ = tx.send(event.id.0);
             ctx.request_repaint();
         }));
-        Ok(Self { _menu: menu, rx })
+        Ok(Self {
+            _menu: menu,
+            undo,
+            redo,
+            rx,
+        })
+    }
+
+    pub fn sync_undo(&self, can_undo: bool, can_redo: bool) {
+        if self.undo.is_enabled() != can_undo {
+            self.undo.set_enabled(can_undo);
+        }
+        if self.redo.is_enabled() != can_redo {
+            self.redo.set_enabled(can_redo);
+        }
     }
 
     pub fn actions(&self) -> impl Iterator<Item = Action> + '_ {
@@ -183,6 +217,8 @@ impl NativeMenu {
                 "open-new-tab" => Action::OpenSelectedInNewTab,
                 "terminal" => Action::TerminalSelected,
                 "get-info" => Action::ShowInfo,
+                "undo" => Action::Undo,
+                "redo" => Action::Redo,
                 "copy" => Action::CopyFiles,
                 "cut" => Action::CutFiles,
                 "paste" => Action::PasteFiles,
@@ -193,6 +229,7 @@ impl NativeMenu {
                 "sort-name" => Action::Sort(SortKey::Name),
                 "sort-modified" => Action::Sort(SortKey::Modified),
                 "sort-size" => Action::Sort(SortKey::Size),
+                "find" => Action::FocusSearch,
                 "back" => Action::Back,
                 "forward" => Action::Forward,
                 "parent" => Action::Parent,

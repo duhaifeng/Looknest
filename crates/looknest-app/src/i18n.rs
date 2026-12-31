@@ -46,6 +46,7 @@ pub fn place_label(place: &Place) -> String {
         "desktop" => t(Key::Desktop).to_string(),
         "documents" => t(Key::Documents).to_string(),
         "downloads" => t(Key::Downloads).to_string(),
+        "applications" => t(Key::Applications).to_string(),
         _ => place.label.clone(),
     }
 }
@@ -83,6 +84,13 @@ pub fn selected_count(selected: usize, total: usize) -> String {
     }
 }
 
+pub fn search_truncated(limit: usize) -> String {
+    match language() {
+        Language::Zh => format!("只显示前 {limit} 项搜索结果"),
+        Language::En => format!("Showing the first {limit} search results"),
+    }
+}
+
 pub fn skipped_unreadable(count: usize) -> String {
     match language() {
         Language::Zh => format!("已跳过 {count} 个无法读取的项目"),
@@ -111,10 +119,61 @@ pub fn pasted_count(count: usize) -> String {
     }
 }
 
+pub fn moved_count(count: usize) -> String {
+    match language() {
+        Language::Zh => format!("已移动 {count} 项"),
+        Language::En => format!("Moved {count} items"),
+    }
+}
+
 pub fn trashed_count(count: usize) -> String {
     match language() {
         Language::Zh => format!("已移到废纸篓（{count} 项）"),
         Language::En => format!("Moved {count} items to Trash"),
+    }
+}
+
+pub fn undone() -> String {
+    match language() {
+        Language::Zh => "已撤销".to_string(),
+        Language::En => "Undone".to_string(),
+    }
+}
+
+pub fn redone() -> String {
+    match language() {
+        Language::Zh => "已重做".to_string(),
+        Language::En => "Redone".to_string(),
+    }
+}
+
+pub fn nothing_to_undo() -> String {
+    match language() {
+        Language::Zh => "没有可撤销的操作".to_string(),
+        Language::En => "Nothing to undo".to_string(),
+    }
+}
+
+pub fn nothing_to_redo() -> String {
+    match language() {
+        Language::Zh => "没有可重做的操作".to_string(),
+        Language::En => "Nothing to redo".to_string(),
+    }
+}
+
+pub fn already_exists(name: &str) -> String {
+    match language() {
+        Language::Zh => format!("“{name}”已经存在"),
+        Language::En => format!("\"{name}\" already exists"),
+    }
+}
+
+pub fn replace_hint(folder: &str) -> String {
+    match language() {
+        Language::Zh => format!("“{folder}”里已有同名项目。替换后，原有项目会移到废纸篓。"),
+        Language::En => format!(
+            "“{folder}” already has an item with this name. Replacing moves the existing item to the Trash."
+        ),
     }
 }
 
@@ -124,6 +183,15 @@ pub fn added_favorites(count: usize) -> String {
         Language::Zh => format!("已加入 {count} 个文件夹"),
         Language::En if count == 1 => "Added to Favorites".to_string(),
         Language::En => format!("Added {count} folders to Favorites"),
+    }
+}
+
+pub fn installed_apps(count: usize) -> String {
+    match language() {
+        Language::Zh if count == 1 => "已安装到应用程序".to_string(),
+        Language::Zh => format!("已安装 {count} 个应用"),
+        Language::En if count == 1 => "Installed to Applications".to_string(),
+        Language::En => format!("Installed {count} apps"),
     }
 }
 
@@ -147,6 +215,14 @@ pub fn cannot_save_settings(err: impl std::fmt::Display) -> String {
     match language() {
         Language::Zh => format!("无法保存设置: {err}"),
         Language::En => format!("Cannot save settings: {err}"),
+    }
+}
+
+#[cfg_attr(test, allow(dead_code))]
+pub fn cannot_save_session(err: impl std::fmt::Display) -> String {
+    match language() {
+        Language::Zh => format!("无法保存上次打开的标签页: {err}"),
+        Language::En => format!("Cannot save the last session: {err}"),
     }
 }
 
@@ -208,6 +284,8 @@ pub fn localize_error(message: &str) -> String {
         ("无法打开简介: ", "Cannot open Info: "),
         ("系统打开失败: ", "System open failed: "),
         ("无法打开: ", "Cannot open: "),
+        ("无法拷贝 ", "Cannot copy "),
+        ("无法还原 ", "Cannot restore "),
     ];
     for (zh, en) in PREFIXES {
         if let Some(rest) = message.strip_prefix(zh) {
@@ -222,6 +300,16 @@ pub fn localize_error(message: &str) -> String {
     if let Some(rest) = message.strip_prefix("无法为 ") {
         if let Some(path) = rest.strip_suffix(" 生成不冲突的名称") {
             return format!("Cannot create a unique name for {path}");
+        }
+    }
+    if let Some(rest) = message.strip_prefix("无法替换 ") {
+        if let Some(path) = rest.strip_suffix("，要移动的项目就在它里面") {
+            return format!("Cannot replace {path}, the item being moved is inside it");
+        }
+    }
+    if let Some(rest) = message.strip_prefix("无法还原 ") {
+        if let Some(path) = rest.strip_suffix("，目标位置已有同名项目") {
+            return format!("Cannot restore {path}, an item with that name is already there");
         }
     }
     if message == "找不到家目录，无法移到废纸篓" {
@@ -301,6 +389,7 @@ pub enum Key {
     Desktop,
     Documents,
     Downloads,
+    Applications,
     RemoveFromFavorites,
     OpenInNewTab,
     Open,
@@ -319,6 +408,11 @@ pub enum Key {
     Modified,
     Size,
     Loading,
+    Search,
+    SearchHint,
+    Searching,
+    NoSearchResults,
+    ShowInEnclosingFolder,
     EditPathHint,
     NewTabMenu,
     OpenInTerminal,
@@ -326,6 +420,8 @@ pub enum Key {
     CopyPath,
     Copy,
     Cut,
+    Undo,
+    Redo,
     GetInfo,
     MoveToTrash,
     PermissionDenied,
@@ -335,7 +431,12 @@ pub enum Key {
     ClipboardEmpty,
     SelectDeleteFirst,
     FoldersOnly,
+    AppsInstallHint,
     RemovedFromFavorites,
+    Stop,
+    KeepBoth,
+    Replace,
+    ApplyToAll,
     AppMenu,
     About,
     HideApp,
@@ -364,6 +465,8 @@ pub enum Key {
     DefaultBrowserHint,
     DefaultBrowserRestartHint,
     DefaultBrowserNeedsBundle,
+    RestoreSession,
+    RestoreSessionHint,
     General,
     Close,
 }
@@ -376,6 +479,7 @@ impl Key {
             Key::Desktop => "桌面",
             Key::Documents => "文稿",
             Key::Downloads => "下载",
+            Key::Applications => "应用程序",
             Key::RemoveFromFavorites => "从个人收藏中移除",
             Key::OpenInNewTab => "在新标签页中打开",
             Key::Open => "打开",
@@ -394,6 +498,11 @@ impl Key {
             Key::Modified => "修改日期",
             Key::Size => "大小",
             Key::Loading => "正在读取…",
+            Key::Search => "搜索",
+            Key::SearchHint => "在当前文件夹及子文件夹中搜索 ⌘F",
+            Key::Searching => "正在搜索…",
+            Key::NoSearchResults => "没有找到匹配的项目",
+            Key::ShowInEnclosingFolder => "在文件夹中显示",
             Key::EditPathHint => "点击空白处可直接输入路径 ⌘L",
             Key::NewTabMenu => "新建标签页",
             Key::OpenInTerminal => "在终端打开",
@@ -401,6 +510,8 @@ impl Key {
             Key::CopyPath => "复制路径",
             Key::Copy => "拷贝",
             Key::Cut => "剪切",
+            Key::Undo => "撤销",
+            Key::Redo => "重做",
             Key::GetInfo => "显示简介",
             Key::MoveToTrash => "移到废纸篓",
             Key::PermissionDenied => "没有权限查看此文件夹",
@@ -410,7 +521,12 @@ impl Key {
             Key::ClipboardEmpty => "剪贴板里没有文件",
             Key::SelectDeleteFirst => "先选择要删除的项目",
             Key::FoldersOnly => "只能将文件夹加入个人收藏",
+            Key::AppsInstallHint => "把应用拖到「应用程序」即可安装",
             Key::RemovedFromFavorites => "已从个人收藏移除",
+            Key::Stop => "停止",
+            Key::KeepBoth => "保留两者",
+            Key::Replace => "替换",
+            Key::ApplyToAll => "应用到全部",
             Key::AppMenu => "Looknest",
             Key::About => "关于 Looknest",
             Key::HideApp => "隐藏 Looknest",
@@ -441,12 +557,10 @@ impl Key {
             Key::DefaultBrowserHint => {
                 "开启后，其他应用打开所在文件夹，以及在终端用 open 打开文件夹，都会交给 Looknest。"
             }
-            Key::DefaultBrowserRestartHint => {
-                "已经打开的应用需要重新启动后，才会改用 Looknest。"
-            }
-            Key::DefaultBrowserNeedsBundle => {
-                "请从 Looknest 应用打开后再开启这项设置。"
-            }
+            Key::DefaultBrowserRestartHint => "已经打开的应用需要重新启动后，才会改用 Looknest。",
+            Key::DefaultBrowserNeedsBundle => "请从 Looknest 应用打开后再开启这项设置。",
+            Key::RestoreSession => "启动时恢复上次打开的标签页",
+            Key::RestoreSessionHint => "下次启动时重新打开上次的标签页和目录。",
         }
     }
 
@@ -457,6 +571,7 @@ impl Key {
             Key::Desktop => "Desktop",
             Key::Documents => "Documents",
             Key::Downloads => "Downloads",
+            Key::Applications => "Applications",
             Key::RemoveFromFavorites => "Remove from Favorites",
             Key::OpenInNewTab => "Open in New Tab",
             Key::Open => "Open",
@@ -475,6 +590,11 @@ impl Key {
             Key::Modified => "Date Modified",
             Key::Size => "Size",
             Key::Loading => "Loading…",
+            Key::Search => "Search",
+            Key::SearchHint => "Search this folder and its subfolders ⌘F",
+            Key::Searching => "Searching…",
+            Key::NoSearchResults => "No matching items",
+            Key::ShowInEnclosingFolder => "Show in Enclosing Folder",
             Key::EditPathHint => "Click empty space to type a path ⌘L",
             Key::NewTabMenu => "New Tab",
             Key::OpenInTerminal => "Open in Terminal",
@@ -482,6 +602,8 @@ impl Key {
             Key::CopyPath => "Copy Path",
             Key::Copy => "Copy",
             Key::Cut => "Cut",
+            Key::Undo => "Undo",
+            Key::Redo => "Redo",
             Key::GetInfo => "Get Info",
             Key::MoveToTrash => "Move to Trash",
             Key::PermissionDenied => "You don’t have permission to view this folder",
@@ -491,7 +613,12 @@ impl Key {
             Key::ClipboardEmpty => "The clipboard has no files",
             Key::SelectDeleteFirst => "Select items to delete first",
             Key::FoldersOnly => "Only folders can be added to Favorites",
+            Key::AppsInstallHint => "Drag apps onto Applications to install them",
             Key::RemovedFromFavorites => "Removed from Favorites",
+            Key::Stop => "Stop",
+            Key::KeepBoth => "Keep Both",
+            Key::Replace => "Replace",
+            Key::ApplyToAll => "Apply to All",
             Key::AppMenu => "Looknest",
             Key::About => "About Looknest",
             Key::HideApp => "Hide Looknest",
@@ -522,12 +649,10 @@ impl Key {
             Key::DefaultBrowserHint => {
                 "Other apps and the terminal open command will open folders in Looknest."
             }
-            Key::DefaultBrowserRestartHint => {
-                "Restart already-open apps before they use Looknest."
-            }
-            Key::DefaultBrowserNeedsBundle => {
-                "Open Looknest as an app before turning this on."
-            }
+            Key::DefaultBrowserRestartHint => "Restart already-open apps before they use Looknest.",
+            Key::DefaultBrowserNeedsBundle => "Open Looknest as an app before turning this on.",
+            Key::RestoreSession => "Restore Tabs on Launch",
+            Key::RestoreSessionHint => "Reopen the tabs and folders from the last session.",
         }
     }
 }
